@@ -8,11 +8,13 @@ import {
 } from '@tanstack/react-query'
 
 import { mergeMessages, sortConversations, type ChatMessage } from '@/features/chat/chat'
+import type { ChatPoll } from '@/features/chat/polls'
 import { supabase } from '@/lib/supabase'
 
 export const chatKeys = {
   list: (churchId: string) => ['chat', 'list', churchId] as const,
   messages: (conversationId: string) => ['chat', 'messages', conversationId] as const,
+  polls: (conversationId: string) => ['chat', 'polls', conversationId] as const,
   people: (churchId: string) => ['chat', 'people', churchId] as const,
   ofEvent: (eventId: string) => ['chat', 'event', eventId] as const,
 }
@@ -183,5 +185,79 @@ export function useEventConversation(eventId: string | undefined) {
       if (error) throw error
       return data?.id ?? null
     },
+  })
+}
+
+export type PollsByMessage = Record<string, ChatPoll>
+
+/** Enquetes da conversa (indexadas por `message_id`), com atualização ao vivo de votos. */
+export function useConversationPolls(conversationId: string) {
+  const client = useQueryClient()
+
+  useEffect(() => {
+    if (!conversationId) return
+    const invalidate = () =>
+      void client.invalidateQueries({ queryKey: chatKeys.polls(conversationId) })
+    const channel = supabase
+      .channel(`chat-polls:${conversationId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'chat_polls',
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        invalidate,
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'chat_poll_votes',
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        invalidate,
+      )
+      .subscribe()
+    return () => {
+      void supabase.removeChannel(channel)
+    }
+  }, [conversationId, client])
+
+  return useQuery({
+    queryKey: chatKeys.polls(conversationId),
+    enabled: Boolean(conversationId),
+    queryFn: async (): Promise<PollsByMessage> => {
+      const { data, error } = await supabase
+        .from('chat_polls')
+        .select(
+          'id, church_id, conversation_id, message_id, created_by, question, allow_multiple, closed_at, created_at, options:chat_poll_options(id, poll_id, position, label), votes:chat_poll_votes(poll_id, option_id, profile_id, created_at)',
+        )
+        .eq('conversation_id', conversationId)
+      if (error) throw error
+      const map: PollsByMessage = {}
+      for (const row of data) {
+        map[row.message_id] = {
+          ...row,
+          options: [...row.options].sort((a, b) => a.position - b.position),
+        }
+      }
+      return map
+    },
+  })
+}
+
+/** Atualiza uma enquete no cache local (voto otimista / encerramento). */
+export function updatePollInCache(
+  client: QueryClient,
+  conversationId: string,
+  messageId: string,
+  updater: (poll: ChatPoll) => ChatPoll,
+) {
+  client.setQueryData<PollsByMessage>(chatKeys.polls(conversationId), (current) => {
+    if (!current || !current[messageId]) return current
+    return { ...current, [messageId]: updater(current[messageId]) }
   })
 }
