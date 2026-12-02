@@ -5,6 +5,7 @@ import {
   dayLabel,
   mergeMessages,
   previewText,
+  replyPreviewText,
   sortConversations,
   splitLinks,
   threadItems,
@@ -189,5 +190,20 @@ describe('splitLinks', () => {
       { text: '.' },
     ])
     expect(splitLinks('sem link')).toEqual([{ text: 'sem link' }])
+  })
+})
+
+describe('replyPreviewText', () => {
+  it('formata texto, foto com/sem legenda e mensagem apagada', () => {
+    expect(replyPreviewText({ body: 'Oi', image_path: null, deleted_at: null })).toBe('Oi')
+    expect(replyPreviewText({ body: '', image_path: 'a/b/c.jpg', deleted_at: null })).toBe(
+      '📷 Foto',
+    )
+    expect(replyPreviewText({ body: 'Palco', image_path: 'a/b/c.jpg', deleted_at: null })).toBe(
+      '📷 Palco',
+    )
+    expect(
+      replyPreviewText({ body: 'Sumiu', image_path: null, deleted_at: '2026-10-25T23:00:00Z' }),
+    ).toBe('Mensagem apagada')
   })
 })

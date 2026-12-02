@@ -12,6 +12,7 @@ import {
   BellOff,
   ImagePlus,
   Paperclip,
+  Reply,
   SendHorizontal,
   Trash2,
   X,
@@ -25,10 +26,12 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useChurch } from '@/features/church/church-context'
 import {
   messageTime,
+  replyPreviewText,
   splitLinks,
   threadItems,
   typingText,
   type ChatMessage,
+  type ReplySnippet,
 } from '@/features/chat/chat'
 import { CreatePollSheet } from '@/features/chat/CreatePollSheet'
 import {
@@ -54,6 +57,7 @@ import {
   chatKeys,
   flattenPages,
   MESSAGE_COLUMNS,
+  normalizeMessage,
   removeMessageFromCache,
   updatePollInCache,
   upsertMessageInCache,
@@ -133,8 +137,12 @@ export function ConversationPage() {
   const [viewing, setViewing] = useState<string | null>(null)
   const [creatingPoll, setCreatingPoll] = useState(false)
   const [attachOpen, setAttachOpen] = useState(false)
+  const [replyTo, setReplyTo] = useState<ReplySnippet | null>(null)
+  const [highlightedId, setHighlightedId] = useState<string | null>(null)
   const attachRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const messageRefs = useRef<Map<string, HTMLDivElement>>(new Map())
+  const highlightTimer = useRef<number | null>(null)
   const people = useConversationPeople(conversationId)
   const [selected, setSelected] = useState<string | null>(null)
   const [newBelow, setNewBelow] = useState(false)
@@ -142,6 +150,7 @@ export function ConversationPage() {
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   const list = useMemo(() => flattenPages(messages.data), [messages.data])
+  const byId = useMemo(() => new Map(list.map((m) => [m.id, m])), [list])
   const items = useMemo(() => threadItems(list, user.id), [list, user.id])
   const conv = info.data
   const ministryName = conv?.ministries?.name
@@ -244,6 +253,7 @@ export function ConversationPage() {
           image_path: imagePath,
           image_width: photo?.width || null,
           image_height: photo?.height || null,
+          reply_to_id: message.reply_to_id ?? null,
         })
         .select(MESSAGE_COLUMNS)
         .single()
@@ -251,7 +261,7 @@ export function ConversationPage() {
         if (imagePath) void removeChatImage(imagePath).catch(() => undefined)
         throw error
       }
-      return data as ChatMessage
+      return normalizeMessage(data)
     },
     onMutate: ({ image: _photo, ...message }) => upsertMessageInCache(queryClient, message),
     onSuccess: (saved) => {
@@ -261,6 +271,7 @@ export function ConversationPage() {
     onError: (err, message) => {
       removeMessageFromCache(queryClient, conversationId, message.id)
       setText((t) => t || message.body)
+      if (message.reply) setReplyTo((current) => current ?? message.reply!)
       if (message.image && message.local_image_url) {
         setImage(
           (current) => current ?? { prepared: message.image!, url: message.local_image_url! },
@@ -287,6 +298,8 @@ export function ConversationPage() {
       image_path: null,
       image_width: image?.prepared.width || null,
       image_height: image?.prepared.height || null,
+      reply_to_id: replyTo?.id ?? null,
+      reply: replyTo,
       local_image_url: image?.url,
       image: image?.prepared,
       pending: true,
@@ -294,8 +307,30 @@ export function ConversationPage() {
     setText('')
     setPicked([])
     setImage(null)
+    setReplyTo(null)
     typing.notifyStopped()
     inputRef.current?.focus()
+  }
+
+  const startReply = (message: ChatMessage) => {
+    setReplyTo({
+      id: message.id,
+      sender_id: message.sender_id,
+      body: message.body,
+      image_path: message.image_path ?? null,
+      deleted_at: message.deleted_at,
+    })
+    setSelected(null)
+    inputRef.current?.focus()
+  }
+
+  const jumpToMessage = (id: string) => {
+    const el = messageRefs.current.get(id)
+    if (!el) return
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    setHighlightedId(id)
+    if (highlightTimer.current) window.clearTimeout(highlightTimer.current)
+    highlightTimer.current = window.setTimeout(() => setHighlightedId(null), 1600)
   }
 
   // ---- foto ----
@@ -617,15 +652,26 @@ export function ConversationPage() {
               !item.message.deleted_at &&
               !item.message.pending &&
               (item.mine || (canModerate && conv?.kind !== 'direct'))
+            const canReply = !archived && !item.message.deleted_at && !item.message.pending
+            const replyTarget = item.message.reply_to_id
+              ? (byId.get(item.message.reply_to_id) ?? item.message.reply ?? null)
+              : null
+            const highlighted = highlightedId === item.message.id
+            const setRef = (node: HTMLDivElement | null) => {
+              if (node) messageRefs.current.set(item.message.id, node)
+              else messageRefs.current.delete(item.message.id)
+            }
             const poll = !item.message.deleted_at ? polls.data?.[item.message.id] : undefined
             if (poll) {
               return (
                 <div
                   key={item.key}
+                  ref={setRef}
                   className={cn(
-                    'flex flex-col',
+                    'flex flex-col rounded-2xl transition-colors',
                     item.mine ? 'items-end' : 'items-start',
                     item.first && 'mt-2',
+                    highlighted && 'bg-primary/10',
                   )}
                 >
                   {item.first && conv?.kind !== 'direct' && !item.mine && (
@@ -653,6 +699,7 @@ export function ConversationPage() {
                     closing={closePoll.isPending && closePoll.variables?.id === poll.id}
                     deleting={remove.isPending}
                     onVote={(optionId) => vote.mutate({ poll, optionId })}
+                    onReply={canReply ? () => startReply(item.message) : undefined}
                     onClose={() => closePoll.mutate(poll)}
                     onDelete={() => remove.mutate(item.message.id)}
                   />
@@ -662,20 +709,26 @@ export function ConversationPage() {
             return (
               <MessageBubble
                 key={item.key}
+                containerRef={setRef}
                 message={item.message}
+                reply={replyTarget}
                 mine={item.mine}
                 first={item.first}
                 senderName={senderName}
                 names={names}
                 myId={user.id}
                 onOpenImage={setViewing}
+                onJumpToReply={jumpToMessage}
                 showName={conv?.kind !== 'direct'}
                 selected={selected === item.message.id}
+                highlighted={highlighted}
+                canReply={canReply}
                 canDelete={canDelete}
                 deleting={remove.isPending}
                 onSelect={() =>
                   setSelected((s) => (s === item.message.id ? null : item.message.id))
                 }
+                onReply={() => startReply(item.message)}
                 onDelete={() => remove.mutate(item.message.id)}
               />
             )
@@ -752,6 +805,30 @@ export function ConversationPage() {
                   </li>
                 ))}
               </ul>
+            )}
+            {replyTo && (
+              <div className="bg-secondary/60 border-primary flex items-center gap-2 rounded-xl border-l-4 px-3 py-2">
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="text-primary truncate text-xs font-semibold">
+                    {replyTo.sender_id === user.id
+                      ? 'Você'
+                      : replyTo.sender_id
+                        ? (names[replyTo.sender_id] ?? 'Alguém')
+                        : 'Ex-integrante'}
+                  </span>
+                  <span className="text-muted-foreground truncate text-xs">
+                    {replyPreviewText(replyTo)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReplyTo(null)}
+                  aria-label="Cancelar resposta"
+                  className="text-muted-foreground hover:text-foreground flex size-8 shrink-0 items-center justify-center rounded-full"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
             )}
             {(image || preparing) && (
               <div className="flex items-center gap-2">
@@ -931,62 +1008,134 @@ export function ConversationPage() {
 }
 
 function MessageBubble({
+  containerRef,
   message,
+  reply,
   mine,
   first,
   senderName,
   names,
   myId,
   onOpenImage,
+  onJumpToReply,
   showName,
   selected,
+  highlighted,
+  canReply,
   canDelete,
   deleting,
   onSelect,
+  onReply,
   onDelete,
 }: {
+  containerRef?: (node: HTMLDivElement | null) => void
   message: ChatMessage
+  reply: ReplySnippet | null
   mine: boolean
   first: boolean
   senderName: string
   names: Record<string, string>
   myId: string
   onOpenImage: (path: string) => void
+  onJumpToReply: (id: string) => void
   showName: boolean
   selected: boolean
+  highlighted: boolean
+  canReply: boolean
   canDelete: boolean
   deleting: boolean
   onSelect: () => void
+  onReply: () => void
   onDelete: () => void
 }) {
   const deleted = Boolean(message.deleted_at)
   const hasImage = !deleted && Boolean(message.image_path || message.local_image_url)
+  const hasReply = !deleted && Boolean(reply)
+  const canSelect = canReply || canDelete
   const labels = (message.mentions ?? []).flatMap((id) =>
     names[id] ? [{ id, label: names[id] }] : [],
   )
   const mentionsMe =
     !mine && !deleted && (message.mention_all || (message.mentions ?? []).includes(myId))
+  const repliesToMe = !mine && !deleted && reply?.sender_id === myId
+  const replyAuthor = reply
+    ? reply.sender_id === myId
+      ? 'Você'
+      : reply.sender_id
+        ? (names[reply.sender_id] ?? 'Alguém')
+        : 'Ex-integrante'
+    : ''
+
   return (
-    <div className={cn('flex flex-col', mine ? 'items-end' : 'items-start', first && 'mt-2')}>
+    <div
+      ref={containerRef}
+      className={cn(
+        'flex flex-col rounded-2xl transition-colors',
+        mine ? 'items-end' : 'items-start',
+        first && 'mt-2',
+        highlighted && 'bg-primary/10',
+      )}
+    >
       {first && showName && !mine && (
         <span className="text-primary mb-0.5 px-3 text-xs font-semibold">{senderName}</span>
       )}
       <button
         type="button"
-        onClick={canDelete ? onSelect : undefined}
+        onClick={canSelect ? onSelect : undefined}
         className={cn(
           'max-w-[82%] rounded-2xl px-3 py-2 text-left text-[15px] leading-snug md:max-w-[70%]',
-          canDelete ? 'cursor-pointer' : 'cursor-default',
+          canSelect ? 'cursor-pointer' : 'cursor-default',
           mine
             ? cn('bg-primary text-primary-foreground', first && 'rounded-tr-md')
             : cn('bg-card border', first && 'rounded-tl-md'),
           deleted && 'text-muted-foreground border border-dashed bg-transparent italic',
-          mentionsMe && 'border-primary/60',
+          (mentionsMe || repliesToMe) && 'border-primary/60',
           hasImage && 'p-1.5',
           message.pending && 'opacity-70',
           selected && 'ring-ring/60 ring-2',
         )}
       >
+        {hasReply && reply && (
+          <span
+            role="button"
+            tabIndex={0}
+            onClick={(e) => {
+              e.stopPropagation()
+              onJumpToReply(reply.id)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                e.stopPropagation()
+                onJumpToReply(reply.id)
+              }
+            }}
+            className={cn(
+              'mb-1.5 flex flex-col gap-0.5 rounded-xl border-l-[3px] px-2.5 py-1.5 text-left',
+              mine
+                ? 'bg-primary-foreground/15 border-primary-foreground/70'
+                : 'bg-secondary/75 border-primary',
+            )}
+          >
+            <span
+              className={cn(
+                'truncate text-xs font-semibold',
+                mine ? 'text-primary-foreground' : 'text-primary',
+              )}
+            >
+              {replyAuthor}
+            </span>
+            <span
+              className={cn(
+                'line-clamp-2 text-xs leading-snug',
+                mine ? 'text-primary-foreground/80' : 'text-muted-foreground',
+                reply.deleted_at && 'italic',
+              )}
+            >
+              {replyPreviewText(reply)}
+            </span>
+          </span>
+        )}
         {hasImage && (
           <ChatImage
             path={message.image_path ?? null}
@@ -1043,16 +1192,25 @@ function MessageBubble({
           {message.pending ? 'enviando…' : messageTime(message.created_at)}
         </span>
       </button>
-      {selected && canDelete && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-destructive mt-1"
-          disabled={deleting}
-          onClick={onDelete}
-        >
-          <Trash2 aria-hidden="true" /> Apagar mensagem
-        </Button>
+      {selected && canSelect && (
+        <div className="mt-1 flex items-center gap-1">
+          {canReply && (
+            <Button variant="ghost" size="sm" onClick={onReply}>
+              <Reply aria-hidden="true" /> Responder
+            </Button>
+          )}
+          {canDelete && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-destructive"
+              disabled={deleting}
+              onClick={onDelete}
+            >
+              <Trash2 aria-hidden="true" /> Apagar
+            </Button>
+          )}
+        </div>
       )}
     </div>
   )

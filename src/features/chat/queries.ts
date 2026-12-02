@@ -7,7 +7,12 @@ import {
   type QueryClient,
 } from '@tanstack/react-query'
 
-import { mergeMessages, sortConversations, type ChatMessage } from '@/features/chat/chat'
+import {
+  mergeMessages,
+  sortConversations,
+  type ChatMessage,
+  type ReplySnippet,
+} from '@/features/chat/chat'
 import type { ChatPoll } from '@/features/chat/polls'
 import { supabase } from '@/lib/supabase'
 
@@ -22,7 +27,15 @@ export const chatKeys = {
 const PAGE = 50
 
 export const MESSAGE_COLUMNS =
-  'id, conversation_id, church_id, sender_id, body, created_at, deleted_at, mentions, mention_all, image_path, image_width, image_height'
+  'id, conversation_id, church_id, sender_id, body, created_at, deleted_at, mentions, mention_all, image_path, image_width, image_height, reply_to_id, reply:chat_messages!reply_to_id(id, sender_id, body, image_path, deleted_at)'
+
+/** Normaliza o embed `reply` (auto-relacionamento no PostgREST pode vir tipado como array). */
+export function normalizeMessage<T extends { reply?: ReplySnippet | ReplySnippet[] | null }>(
+  row: T,
+): ChatMessage {
+  const reply = Array.isArray(row.reply) ? (row.reply[0] ?? null) : (row.reply ?? null)
+  return { ...row, reply } as unknown as ChatMessage
+}
 
 /** Conversas da pessoa nesta igreja (grupo, cultos da semana, diretas). */
 export function useConversations(churchId: string) {
@@ -109,7 +122,7 @@ export function useMessages(conversationId: string) {
       if (pageParam) query = query.lt('created_at', pageParam)
       const { data, error } = await query
       if (error) throw error
-      return data as ChatMessage[]
+      return data.map(normalizeMessage)
     },
     getNextPageParam: (last) =>
       last.length < PAGE ? null : (last[last.length - 1]?.created_at ?? null),
