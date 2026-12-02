@@ -1,6 +1,14 @@
 // Conversas: contas puras da tela (horários, agrupar mensagens, "digitando…").
 import { APP_TIMEZONE } from '@/lib/format'
 
+export type ReplySnippet = {
+  id: string
+  sender_id: string | null
+  body: string
+  image_path?: string | null
+  deleted_at: string | null
+}
+
 export type ChatMessage = {
   id: string
   conversation_id: string
@@ -17,6 +25,9 @@ export type ChatMessage = {
   image_path?: string | null
   image_width?: number | null
   image_height?: number | null
+  /** mensagem respondida (citação) */
+  reply_to_id?: string | null
+  reply?: ReplySnippet | null
   pending?: boolean // enviada pelo aparelho, esperando o servidor
   /** prévia da foto enquanto envia (só no aparelho de quem mandou) */
   local_image_url?: string
@@ -212,4 +223,13 @@ export function splitLinks(text: string): TextPart[] {
   }
   if (last < text.length) parts.push({ text: text.slice(last) })
   return parts
+}
+
+/** Texto curto da mensagem citada (na prévia da resposta e dentro da bolha). */
+export function replyPreviewText(
+  msg: Pick<ReplySnippet, 'body' | 'image_path' | 'deleted_at'>,
+): string {
+  if (msg.deleted_at) return 'Mensagem apagada'
+  if (msg.image_path) return msg.body ? `📷 ${msg.body}` : '📷 Foto'
+  return msg.body
 }

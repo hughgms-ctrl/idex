@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, CheckCheck, Lock, Star, Trash2 } from 'lucide-react'
+import { Check, CheckCheck, Lock, Reply, Star, Trash2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -28,6 +28,7 @@ export function PollCard({
   closing,
   deleting,
   onVote,
+  onReply,
   onClose,
   onDelete,
 }: {
@@ -44,6 +45,7 @@ export function PollCard({
   closing: boolean
   deleting: boolean
   onVote: (optionId: string) => void
+  onReply?: () => void
   onClose: () => void
   onDelete: () => void
 }) {
@@ -157,8 +159,20 @@ export function PollCard({
             })}
           </div>
 
-          {/* Horário alinhado à direita */}
-          <div className="mt-1 flex justify-end">
+          {/* Responder + horário */}
+          <div className="mt-1 flex items-center justify-between gap-2">
+            {onReply ? (
+              <button
+                type="button"
+                onClick={onReply}
+                className="text-muted-foreground hover:text-foreground flex min-h-8 items-center gap-1 text-xs font-medium transition-colors"
+              >
+                <Reply className="size-3.5" aria-hidden="true" />
+                Responder
+              </button>
+            ) : (
+              <span />
+            )}
             <span className="text-muted-foreground text-[11px] tabular-nums">
               {messageTime(createdAt)}
             </span>

@@ -191,6 +191,7 @@ export type Database = {
           image_width: number | null
           mention_all: boolean
           mentions: string[]
+          reply_to_id: string | null
           sender_id: string | null
         }
         ComputedFields: never
@@ -206,6 +207,7 @@ export type Database = {
           image_width?: number | null
           mention_all?: boolean
           mentions?: string[]
+          reply_to_id?: string | null
           sender_id?: string | null
         }
         Update: {
@@ -220,6 +222,7 @@ export type Database = {
           image_width?: number | null
           mention_all?: boolean
           mentions?: string[]
+          reply_to_id?: string | null
           sender_id?: string | null
         }
         Relationships: [
@@ -229,6 +232,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: 'chat_conversations'
             referencedColumns: ['id', 'church_id']
+          },
+          {
+            foreignKeyName: 'chat_messages_reply_to_id_fkey'
+            columns: ['reply_to_id']
+            isOneToOne: false
+            referencedRelation: 'chat_messages'
+            referencedColumns: ['id']
           },
           {
             foreignKeyName: 'chat_messages_sender_id_fkey'
