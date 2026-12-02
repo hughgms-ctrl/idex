@@ -276,6 +276,151 @@ export type Database = {
           },
         ]
       }
+      chat_poll_options: {
+        Row: {
+          church_id: string
+          conversation_id: string
+          id: string
+          label: string
+          poll_id: string
+          position: number
+        }
+        ComputedFields: never
+        Insert: {
+          church_id: string
+          conversation_id: string
+          id?: string
+          label: string
+          poll_id: string
+          position: number
+        }
+        Update: {
+          church_id?: string
+          conversation_id?: string
+          id?: string
+          label?: string
+          poll_id?: string
+          position?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'chat_poll_options_poll_id_church_id_conversation_id_fkey'
+            columns: ['poll_id', 'church_id', 'conversation_id']
+            isOneToOne: false
+            referencedRelation: 'chat_polls'
+            referencedColumns: ['id', 'church_id', 'conversation_id']
+          },
+        ]
+      }
+      chat_poll_votes: {
+        Row: {
+          church_id: string
+          conversation_id: string
+          created_at: string
+          option_id: string
+          poll_id: string
+          profile_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          church_id: string
+          conversation_id: string
+          created_at?: string
+          option_id: string
+          poll_id: string
+          profile_id: string
+        }
+        Update: {
+          church_id?: string
+          conversation_id?: string
+          created_at?: string
+          option_id?: string
+          poll_id?: string
+          profile_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'chat_poll_votes_option_id_poll_id_fkey'
+            columns: ['option_id', 'poll_id']
+            isOneToOne: false
+            referencedRelation: 'chat_poll_options'
+            referencedColumns: ['id', 'poll_id']
+          },
+          {
+            foreignKeyName: 'chat_poll_votes_poll_id_church_id_conversation_id_fkey'
+            columns: ['poll_id', 'church_id', 'conversation_id']
+            isOneToOne: false
+            referencedRelation: 'chat_polls'
+            referencedColumns: ['id', 'church_id', 'conversation_id']
+          },
+          {
+            foreignKeyName: 'chat_poll_votes_profile_id_fkey'
+            columns: ['profile_id']
+            isOneToOne: false
+            referencedRelation: 'profiles'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      chat_polls: {
+        Row: {
+          allow_multiple: boolean
+          church_id: string
+          closed_at: string | null
+          conversation_id: string
+          created_at: string
+          created_by: string | null
+          id: string
+          message_id: string
+          question: string
+        }
+        ComputedFields: never
+        Insert: {
+          allow_multiple?: boolean
+          church_id: string
+          closed_at?: string | null
+          conversation_id: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          message_id: string
+          question: string
+        }
+        Update: {
+          allow_multiple?: boolean
+          church_id?: string
+          closed_at?: string | null
+          conversation_id?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          message_id?: string
+          question?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'chat_polls_conversation_id_church_id_fkey'
+            columns: ['conversation_id', 'church_id']
+            isOneToOne: false
+            referencedRelation: 'chat_conversations'
+            referencedColumns: ['id', 'church_id']
+          },
+          {
+            foreignKeyName: 'chat_polls_created_by_fkey'
+            columns: ['created_by']
+            isOneToOne: false
+            referencedRelation: 'profiles'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'chat_polls_message_id_fkey'
+            columns: ['message_id']
+            isOneToOne: true
+            referencedRelation: 'chat_messages'
+            referencedColumns: ['id']
+          },
+        ]
+      }
       chat_reads: {
         Row: {
           archived_at: string | null
@@ -751,8 +896,8 @@ export type Database = {
           radius_m: number | null
           recurrence_parent_id: string | null
           recurrence_rule: string | null
-          rescheduled_at: string | null
           rehearsal_group_id: string | null
+          rescheduled_at: string | null
           service_event_id: string | null
           soundcheck_at: string | null
           starts_at: string
@@ -777,8 +922,8 @@ export type Database = {
           radius_m?: number | null
           recurrence_parent_id?: string | null
           recurrence_rule?: string | null
-          rescheduled_at?: string | null
           rehearsal_group_id?: string | null
+          rescheduled_at?: string | null
           service_event_id?: string | null
           soundcheck_at?: string | null
           starts_at: string
@@ -802,8 +947,8 @@ export type Database = {
           radius_m?: number | null
           recurrence_parent_id?: string | null
           recurrence_rule?: string | null
-          rescheduled_at?: string | null
           rehearsal_group_id?: string | null
+          rescheduled_at?: string | null
           service_event_id?: string | null
           soundcheck_at?: string | null
           starts_at?: string
@@ -968,6 +1113,13 @@ export type Database = {
             referencedColumns: ['id']
           },
           {
+            foreignKeyName: 'justification_log_church_id_fkey'
+            columns: ['church_id']
+            isOneToOne: false
+            referencedRelation: 'churches'
+            referencedColumns: ['id']
+          },
+          {
             foreignKeyName: 'justification_log_event_id_fkey'
             columns: ['event_id']
             isOneToOne: false
@@ -1032,6 +1184,13 @@ export type Database = {
         }
         Relationships: [
           {
+            foreignKeyName: 'justifications_created_by_fkey'
+            columns: ['created_by']
+            isOneToOne: false
+            referencedRelation: 'profiles'
+            referencedColumns: ['id']
+          },
+          {
             foreignKeyName: 'justifications_event_id_church_id_fkey'
             columns: ['event_id', 'church_id']
             isOneToOne: false
@@ -1044,13 +1203,6 @@ export type Database = {
             isOneToOne: false
             referencedRelation: 'ministry_members'
             referencedColumns: ['id', 'church_id']
-          },
-          {
-            foreignKeyName: 'justifications_created_by_fkey'
-            columns: ['created_by']
-            isOneToOne: false
-            referencedRelation: 'profiles'
-            referencedColumns: ['id']
           },
           {
             foreignKeyName: 'justifications_reviewed_by_fkey'
@@ -1705,8 +1857,8 @@ export type Database = {
       }
       quarter_plan_rules: {
         Row: {
+          category_slots: NonNullable<Json>
           church_id: string
-          category_slots: Json
           max_new_songs_per_month: number
           min_weeks_between_repeats: number
           ministry_id: string
@@ -1715,8 +1867,8 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          category_slots?: NonNullable<Json>
           church_id: string
-          category_slots?: Json
           max_new_songs_per_month?: number
           min_weeks_between_repeats?: number
           ministry_id: string
@@ -1724,8 +1876,8 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          category_slots?: NonNullable<Json>
           church_id?: string
-          category_slots?: Json
           max_new_songs_per_month?: number
           min_weeks_between_repeats?: number
           ministry_id?: string
@@ -2047,6 +2199,42 @@ export type Database = {
           },
         ]
       }
+      song_categories: {
+        Row: {
+          church_id: string
+          created_at: string
+          id: string
+          ministry_id: string
+          name: string
+          sort_order: number
+        }
+        ComputedFields: never
+        Insert: {
+          church_id: string
+          created_at?: string
+          id?: string
+          ministry_id: string
+          name: string
+          sort_order?: number
+        }
+        Update: {
+          church_id?: string
+          created_at?: string
+          id?: string
+          ministry_id?: string
+          name?: string
+          sort_order?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'song_categories_ministry_id_church_id_fkey'
+            columns: ['ministry_id', 'church_id']
+            isOneToOne: false
+            referencedRelation: 'ministries'
+            referencedColumns: ['id', 'church_id']
+          },
+        ]
+      }
       song_files: {
         Row: {
           bpm: number | null
@@ -2113,34 +2301,6 @@ export type Database = {
             referencedColumns: ['id', 'church_id']
           },
         ]
-      }
-      song_categories: {
-        Row: {
-          church_id: string
-          created_at: string
-          id: string
-          ministry_id: string
-          name: string
-          sort_order: number
-        }
-        ComputedFields: never
-        Insert: {
-          church_id: string
-          created_at?: string
-          id?: string
-          ministry_id: string
-          name: string
-          sort_order?: number
-        }
-        Update: {
-          church_id?: string
-          created_at?: string
-          id?: string
-          ministry_id?: string
-          name?: string
-          sort_order?: number
-        }
-        Relationships: []
       }
       songs: {
         Row: {
@@ -2349,12 +2509,16 @@ export type Database = {
         }[]
       }
       cleanup_event_conversations: { Args: Record<PropertyKey, never>; Returns: number }
+      close_chat_poll: { Args: { p_poll_id: string }; Returns: undefined }
       close_due_cycles: { Args: Record<PropertyKey, never>; Returns: number }
       commitment_outcome: { Args: { p_event_id: string; p_member_id: string }; Returns: string }
       confirm_my_presence: { Args: { p_event_id: string }; Returns: number }
       conversation_people: {
         Args: { p_conversation_id: string }
-        Returns: { full_name: string; profile_id: string }[]
+        Returns: {
+          full_name: string
+          profile_id: string
+        }[]
       }
       count_announcement_audience: {
         Args: {
@@ -2364,6 +2528,39 @@ export type Database = {
           p_ministry_id: string
         }
         Returns: number
+      }
+      covering_justification: {
+        Args: { p_event_id: string; p_member_id: string }
+        Returns: {
+          church_id: string
+          created_at: string
+          created_by: string | null
+          event_id: string
+          id: string
+          kind: Database['public']['Enums']['justification_kind']
+          ministry_member_id: string
+          reason: string
+          reconfirmed_at: string | null
+          review_note: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          status: Database['public']['Enums']['justification_status']
+        }
+        SetofOptions: {
+          from: '*'
+          to: 'justifications'
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      create_chat_poll: {
+        Args: {
+          p_allow_multiple?: boolean
+          p_conversation_id: string
+          p_options: string[]
+          p_question: string
+        }
+        Returns: string
       }
       create_checkin_request: {
         Args: {
@@ -2395,6 +2592,7 @@ export type Database = {
       }
       enqueue_reminders: { Args: Record<PropertyKey, never>; Returns: number }
       event_end: { Args: { p_ends_at: string; p_starts_at: string }; Returns: string }
+      events_joint: { Args: { p_a: string; p_b: string }; Returns: boolean }
       finish_notification: {
         Args: { p_error?: string; p_id: string; p_ok: boolean; p_retry_at?: string }
         Returns: undefined
@@ -2410,6 +2608,10 @@ export type Database = {
           status: string
           support_label: string
         }[]
+      }
+      has_approved_justification: {
+        Args: { p_event_id: string; p_member_id: string }
+        Returns: boolean
       }
       has_ministry_permission: {
         Args: { p_ministry_id: string; p_permission: string }
@@ -2428,7 +2630,21 @@ export type Database = {
       is_support_only: { Args: { p_church_id: string; p_user_id: string }; Returns: boolean }
       justifications_for_event: {
         Args: { p_event_id: string }
-        Returns: Database['public']['Tables']['justifications']['Row'][]
+        Returns: {
+          church_id: string
+          created_at: string
+          created_by: string | null
+          event_id: string
+          id: string
+          kind: Database['public']['Enums']['justification_kind']
+          ministry_member_id: string
+          reason: string
+          reconfirmed_at: string | null
+          review_note: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          status: Database['public']['Enums']['justification_status']
+        }[]
         SetofOptions: {
           from: '*'
           to: 'justifications'
@@ -2495,6 +2711,7 @@ export type Database = {
         Returns: string
       }
       process_absences: { Args: Record<PropertyKey, never>; Returns: number }
+      reconfirm_justification: { Args: { p_justification_id: string }; Returns: undefined }
       record_attendance: {
         Args: {
           p_accuracy_m?: number
@@ -2529,10 +2746,6 @@ export type Database = {
           p_weekday: number
         }
         Returns: string
-      }
-      reconfirm_justification: {
-        Args: { p_justification_id: string }
-        Returns: undefined
       }
       remove_ministry_member: { Args: { p_member_id: string }; Returns: undefined }
       remove_supporter: { Args: { p_supporter_id: string }; Returns: undefined }
@@ -2593,6 +2806,7 @@ export type Database = {
       storage_song_id: { Args: { p_name: string }; Returns: string }
       sync_rehearsal_team: { Args: { p_rehearsal_id: string }; Returns: undefined }
       tolerance_for_event: { Args: { p_event_id: string }; Returns: number }
+      vote_chat_poll: { Args: { p_option_id: string; p_poll_id: string }; Returns: boolean }
     }
     Enums: {
       assignment_status: 'scheduled' | 'confirmed' | 'declined' | 'benched'

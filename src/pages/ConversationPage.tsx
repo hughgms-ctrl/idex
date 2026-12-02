@@ -7,9 +7,11 @@ import {
   ArchiveRestore,
   ArrowDown,
   ArrowLeft,
+  BarChart3,
   Bell,
   BellOff,
   ImagePlus,
+  Paperclip,
   SendHorizontal,
   Trash2,
   X,
@@ -28,6 +30,7 @@ import {
   typingText,
   type ChatMessage,
 } from '@/features/chat/chat'
+import { CreatePollSheet } from '@/features/chat/CreatePollSheet'
 import {
   isSupportedImage,
   prepareImage,
@@ -45,13 +48,17 @@ import {
   splitMentions,
   type PickedMention,
 } from '@/features/chat/mentions'
+import { PollCard } from '@/features/chat/PollCard'
+import { applyOptimisticVote, type ChatPoll } from '@/features/chat/polls'
 import {
   chatKeys,
   flattenPages,
   MESSAGE_COLUMNS,
   removeMessageFromCache,
+  updatePollInCache,
   upsertMessageInCache,
   useConversationPeople,
+  useConversationPolls,
   useMessages,
   usePeopleNames,
 } from '@/features/chat/queries'
@@ -109,6 +116,7 @@ export function ConversationPage() {
   const queryClient = useQueryClient()
   const info = useConversationInfo(conversationId)
   const messages = useMessages(conversationId)
+  const polls = useConversationPolls(conversationId)
   const names = usePeopleNames(church.id)
   const me = useMemo(
     () => ({ id: user.id, name: profile.data?.full_name || 'Alguém' }),
@@ -123,6 +131,9 @@ export function ConversationPage() {
   const [image, setImage] = useState<PendingImage | null>(null)
   const [preparing, setPreparing] = useState(false)
   const [viewing, setViewing] = useState<string | null>(null)
+  const [creatingPoll, setCreatingPoll] = useState(false)
+  const [attachOpen, setAttachOpen] = useState(false)
+  const attachRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const people = useConversationPeople(conversationId)
   const [selected, setSelected] = useState<string | null>(null)
@@ -379,6 +390,49 @@ export function ConversationPage() {
     onError: (err) => toast.error(errorMessage(err)),
   })
 
+  const vote = useMutation({
+    mutationFn: async ({ poll, optionId }: { poll: ChatPoll; optionId: string }) => {
+      const { error } = await supabase.rpc('vote_chat_poll', {
+        p_poll_id: poll.id,
+        p_option_id: optionId,
+      })
+      if (error) throw error
+    },
+    onMutate: ({ poll, optionId }) => {
+      const previous = poll
+      updatePollInCache(queryClient, conversationId, poll.message_id, (current) =>
+        applyOptimisticVote(current, optionId, user.id),
+      )
+      return { previous }
+    },
+    onError: (err, { poll }, context) => {
+      if (context?.previous) {
+        updatePollInCache(queryClient, conversationId, poll.message_id, () => context.previous)
+      }
+      toast.error(errorMessage(err, 'Não foi possível registrar seu voto.'))
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: chatKeys.polls(conversationId) })
+    },
+  })
+
+  const closePoll = useMutation({
+    mutationFn: async (poll: ChatPoll) => {
+      const { error } = await supabase.rpc('close_chat_poll', { p_poll_id: poll.id })
+      if (error) throw error
+      return poll
+    },
+    onSuccess: (poll) => {
+      updatePollInCache(queryClient, conversationId, poll.message_id, (current) => ({
+        ...current,
+        closed_at: new Date().toISOString(),
+      }))
+      void queryClient.invalidateQueries({ queryKey: chatKeys.polls(conversationId) })
+      toast.success('Enquete encerrada.')
+    },
+    onError: (err) => toast.error(errorMessage(err, 'Não foi possível encerrar a enquete.')),
+  })
+
   const mute = useMutation({
     mutationFn: async (muted: boolean) => {
       const { error } = await supabase.rpc('set_conversation_muted', {
@@ -424,6 +478,24 @@ export function ConversationPage() {
     el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, 132)}px`
   }, [text])
+
+  useEffect(() => {
+    if (!attachOpen) return
+    const onPointerDown = (e: PointerEvent) => {
+      if (attachRef.current && !attachRef.current.contains(e.target as Node)) {
+        setAttachOpen(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAttachOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [attachOpen])
 
   const coarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
   const typingLine = typingText(typing.typingNames)
@@ -528,42 +600,86 @@ export function ConversationPage() {
                 : 'Nenhuma mensagem ainda. Diga oi!'}
             </p>
           )}
-          {items.map((item) =>
-            item.type === 'day' ? (
-              <div key={item.key} className="my-2 flex justify-center">
-                <span className="bg-secondary text-muted-foreground rounded-full px-3 py-1 text-xs font-medium">
-                  {item.label}
-                </span>
-              </div>
-            ) : (
+          {items.map((item) => {
+            if (item.type === 'day') {
+              return (
+                <div key={item.key} className="my-2 flex justify-center">
+                  <span className="bg-secondary text-muted-foreground rounded-full px-3 py-1 text-xs font-medium">
+                    {item.label}
+                  </span>
+                </div>
+              )
+            }
+            const senderName = item.message.sender_id
+              ? (names[item.message.sender_id] ?? 'Alguém')
+              : 'Ex-integrante'
+            const canDelete =
+              !item.message.deleted_at &&
+              !item.message.pending &&
+              (item.mine || (canModerate && conv?.kind !== 'direct'))
+            const poll = !item.message.deleted_at ? polls.data?.[item.message.id] : undefined
+            if (poll) {
+              return (
+                <div
+                  key={item.key}
+                  className={cn(
+                    'flex flex-col',
+                    item.mine ? 'items-end' : 'items-start',
+                    item.first && 'mt-2',
+                  )}
+                >
+                  {item.first && conv?.kind !== 'direct' && !item.mine && (
+                    <span className="text-primary mb-0.5 px-3 text-xs font-semibold">
+                      {senderName}
+                    </span>
+                  )}
+                  <PollCard
+                    poll={poll}
+                    mine={item.mine}
+                    first={item.first}
+                    myId={user.id}
+                    names={names}
+                    createdAt={item.message.created_at}
+                    archived={Boolean(archived)}
+                    canClose={
+                      poll.created_by === user.id || (canModerate && conv?.kind !== 'direct')
+                    }
+                    canDelete={canDelete}
+                    votingOptionId={
+                      vote.isPending && vote.variables?.poll.id === poll.id
+                        ? vote.variables.optionId
+                        : null
+                    }
+                    closing={closePoll.isPending && closePoll.variables?.id === poll.id}
+                    deleting={remove.isPending}
+                    onVote={(optionId) => vote.mutate({ poll, optionId })}
+                    onClose={() => closePoll.mutate(poll)}
+                    onDelete={() => remove.mutate(item.message.id)}
+                  />
+                </div>
+              )
+            }
+            return (
               <MessageBubble
                 key={item.key}
                 message={item.message}
                 mine={item.mine}
                 first={item.first}
-                senderName={
-                  item.message.sender_id
-                    ? (names[item.message.sender_id] ?? 'Alguém')
-                    : 'Ex-integrante'
-                }
+                senderName={senderName}
                 names={names}
                 myId={user.id}
                 onOpenImage={setViewing}
                 showName={conv?.kind !== 'direct'}
                 selected={selected === item.message.id}
-                canDelete={
-                  !item.message.deleted_at &&
-                  !item.message.pending &&
-                  (item.mine || (canModerate && conv?.kind !== 'direct'))
-                }
+                canDelete={canDelete}
                 deleting={remove.isPending}
                 onSelect={() =>
                   setSelected((s) => (s === item.message.id ? null : item.message.id))
                 }
                 onDelete={() => remove.mutate(item.message.id)}
               />
-            ),
-          )}
+            )
+          })}
         </div>
         {newBelow && (
           <button
@@ -676,18 +792,58 @@ export function ConversationPage() {
                   e.target.value = ''
                 }}
               />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="shrink-0 rounded-full"
-                disabled={preparing || send.isPending}
-                onClick={() => fileRef.current?.click()}
-                aria-label="Enviar foto"
-                title="Enviar foto"
-              >
-                <ImagePlus className="size-5" />
-              </Button>
+              <div ref={attachRef} className="relative shrink-0">
+                {attachOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Anexar"
+                    className="bg-popover absolute bottom-full left-0 z-20 mb-2 flex w-48 flex-col gap-0.5 rounded-2xl border p-1.5 shadow-lg"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAttachOpen(false)
+                        fileRef.current?.click()
+                      }}
+                      className="hover:bg-secondary flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 text-left text-sm font-medium transition-colors"
+                    >
+                      <span className="bg-info/15 text-info flex size-8 shrink-0 items-center justify-center rounded-full">
+                        <ImagePlus className="size-4" aria-hidden="true" />
+                      </span>
+                      <span>Foto</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAttachOpen(false)
+                        setCreatingPoll(true)
+                      }}
+                      className="hover:bg-secondary flex min-h-11 w-full items-center gap-3 rounded-xl px-2.5 text-left text-sm font-medium transition-colors"
+                    >
+                      <span className="bg-primary/15 text-primary flex size-8 shrink-0 items-center justify-center rounded-full">
+                        <BarChart3 className="size-4" aria-hidden="true" />
+                      </span>
+                      <span>Enquete</span>
+                    </button>
+                  </div>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className={cn('shrink-0 rounded-full', attachOpen && 'bg-secondary')}
+                  disabled={preparing || send.isPending}
+                  onClick={() => setAttachOpen((v) => !v)}
+                  aria-label="Anexar"
+                  aria-expanded={attachOpen}
+                  aria-haspopup="menu"
+                  title="Anexar"
+                >
+                  <Paperclip className="size-5" />
+                </Button>
+              </div>
               <textarea
                 ref={inputRef}
                 rows={1}
@@ -764,6 +920,12 @@ export function ConversationPage() {
           {viewing && <ChatImageFull path={viewing} />}
         </DialogContent>
       </Dialog>
+      <CreatePollSheet
+        open={creatingPoll}
+        onOpenChange={setCreatingPoll}
+        conversationId={conversationId}
+        churchId={church.id}
+      />
     </div>
   )
 }
