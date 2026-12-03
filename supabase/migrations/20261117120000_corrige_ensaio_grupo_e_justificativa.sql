@@ -370,5 +370,37 @@ begin
       );
     end if;
   end loop;
+
+  -- 3c) Cancela avisos de eventos futuros enviados antes da última remarcação
+  --     (e não reconfirmados depois dela), para não valerem no novo dia/horário.
+  delete from public.justifications j
+  using public.events e
+  where e.id = j.event_id
+    and e.starts_at > now()
+    and e.rescheduled_at is not null
+    and j.status in ('pending', 'approved')
+    and coalesce(j.reconfirmed_at, j.created_at) < e.rescheduled_at;
 end;
 $$;
+
+-- 4) Remarcar evento futuro cancela avisos feitos para o horário antigo -------
+create or replace function public.events_cancel_justifications_on_reschedule()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.starts_at is distinct from old.starts_at and new.starts_at > now() then
+    delete from public.justifications
+    where event_id = new.id
+      and status in ('pending', 'approved');
+  end if;
+  return null;
+end;
+$$;
+revoke execute on function public.events_cancel_justifications_on_reschedule() from public, anon, authenticated;
+create trigger events_cancel_justifications_on_reschedule
+  after update of starts_at on public.events
+  for each row execute function public.events_cancel_justifications_on_reschedule();
+

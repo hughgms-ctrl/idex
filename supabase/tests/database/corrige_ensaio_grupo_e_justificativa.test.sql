@@ -16,7 +16,7 @@ begin
 end;
 $fn$;
 
-select plan(6);
+select plan(8);
 
 insert into auth.users (id, email) values
   ('c9000000-0000-4000-8000-000000000001', 'lider@reg.local'),
@@ -133,6 +133,32 @@ select throws_ok(
   'sem desconto em aberto, mantém o bloqueio de duplicata'
 );
 reset role;
+
+-- 4) Remarcar evento futuro cancela aviso pendente ou aprovado do horário antigo
+insert into events (church_id, ministry_id, kind, title, starts_at)
+values ((select v from ids where k = 'church'), (select v from ids where k = 'louvor'), 'rehearsal', 'Ensaio Remarcado',
+        now() + interval '1 day');
+insert into ids select 'remarcado', id from events where title = 'Ensaio Remarcado';
+insert into justifications (church_id, event_id, ministry_member_id, kind, reason, status)
+values ((select v from ids where k = 'church'), (select v from ids where k = 'remarcado'),
+        (select v from ids where k = 'vocal'), 'absence', 'Não posso hoje', 'approved');
+
+select pg_temp.entrar_como('c9000000-0000-4000-8000-000000000001');
+update events set starts_at = now() + interval '2 days'
+where id = (select v from ids where k = 'remarcado');
+reset role;
+
+select is(
+  (select count(*)::int from justifications where event_id = (select v from ids where k = 'remarcado')),
+  0,
+  'remarcar evento futuro cancela justificativa do horário antigo'
+);
+select is(
+  (select count(*)::int from justification_log
+   where event_id = (select v from ids where k = 'remarcado') and action = 'cancelled'),
+  1,
+  'cancelamento por remarcação fica registrado no histórico'
+);
 
 select * from finish();
 rollback;
