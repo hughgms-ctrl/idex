@@ -176,6 +176,10 @@ function Editor({
       )
       const rows = source.schedule_assignments
         .filter((a) => !existing.has(`${a.ministry_member_id}:${a.ministry_role_id}`))
+        .filter(
+          (a) =>
+            !group || a.ministry_role_id === null || group.role_ids.includes(a.ministry_role_id),
+        )
         .map((a) => ({
           church_id: event.church_id,
           event_id: event.id,

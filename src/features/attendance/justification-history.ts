@@ -66,7 +66,10 @@ export function openDiscount(
   let total = 0
   for (const l of lines) {
     if (l.reason === 'late' || l.reason === 'absence') total += l.delta
-    else if (l.reason === 'adjustment' && (l.note ?? '').startsWith('Aviso aprovado'))
+    else if (
+      l.reason === 'adjustment' &&
+      ((l.note ?? '').startsWith('Aviso aprovado') || (l.note ?? '').startsWith('Correção:'))
+    )
       total += l.delta
   }
   return total < 0 ? -total : 0
