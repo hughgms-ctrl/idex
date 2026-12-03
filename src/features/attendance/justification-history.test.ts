@@ -58,6 +58,15 @@ describe('openDiscount', () => {
     ).toBe(0)
   })
 
+  it('desconto já devolvido por correção', () => {
+    expect(
+      openDiscount([
+        { delta: -20, reason: 'absence', note: 'Falta sem aviso' },
+        { delta: 20, reason: 'adjustment', note: 'Correção: fora deste ensaio' },
+      ]),
+    ).toBe(0)
+  })
+
   it('ignora outros lançamentos', () => {
     expect(
       openDiscount([

@@ -15,7 +15,12 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
-import { kindForLedgerReason, openDiscount } from '@/features/attendance/justification-history'
+import {
+  historyEventsJoint,
+  kindForLedgerReason,
+  openDiscount,
+  type HistoryEvent,
+} from '@/features/attendance/justification-history'
 import { attendanceKeys, LEDGER_REASON } from '@/features/attendance/queries'
 import { errorMessage } from '@/lib/errors'
 import { formatDateTime, formatEventDate } from '@/lib/format'
@@ -36,6 +41,8 @@ const STATUS_TEXT: Record<string, string> = {
   rejected: 'recusado',
 }
 
+const STATUS_RANK: Record<string, number> = { approved: 0, pending: 1, rejected: 2 }
+
 /** Eventos do integrante (escalado ou com desconto) dos últimos 90 dias e próximos 60. */
 function useMemberEventsForLeader(memberId: string | undefined) {
   return useQuery({
@@ -45,25 +52,26 @@ function useMemberEventsForLeader(memberId: string | undefined) {
       const id = memberId ?? ''
       const since = new Date(Date.now() - 90 * 86_400_000).toISOString()
       const until = new Date(Date.now() + 60 * 86_400_000).toISOString()
+      const eventCols = 'id, title, starts_at, arrive_at, service_event_id'
       const [assigned, ledger, justs] = await Promise.all([
         supabase
           .from('schedule_assignments')
-          .select('events!inner(id, title, starts_at)')
+          .select(`events!inner(${eventCols})`)
           .eq('ministry_member_id', id)
           .gte('events.starts_at', since)
           .lte('events.starts_at', until),
         supabase
           .from('point_ledger')
-          .select('delta, reason, note, events!inner(id, title, starts_at)')
+          .select(`delta, reason, note, events!inner(${eventCols})`)
           .eq('ministry_member_id', id)
           .gte('events.starts_at', since),
         supabase
           .from('justifications')
-          .select('event_id, status, kind, reason')
+          .select(`event_id, status, kind, reason, events(${eventCols})`)
           .eq('ministry_member_id', id),
       ])
       for (const r of [assigned, ledger, justs]) if (r.error) throw r.error
-      const events = new Map<string, { id: string; title: string; starts_at: string }>()
+      const events = new Map<string, HistoryEvent>()
       for (const a of assigned.data ?? []) events.set(a.events.id, a.events)
       for (const l of ledger.data ?? []) events.set(l.events.id, l.events)
       return [...events.values()]
@@ -72,11 +80,20 @@ function useMemberEventsForLeader(memberId: string | undefined) {
           const lines = (ledger.data ?? []).filter((l) => l.events.id === e.id)
           const discount = openDiscount(lines)
           const lastReason = lines.find((l) => l.reason === 'late' || l.reason === 'absence')
+          const covering = (justs.data ?? [])
+            .filter(
+              (j) => j.event_id === e.id || (j.events != null && historyEventsJoint(j.events, e)),
+            )
+            .sort(
+              (a, b) =>
+                (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9) ||
+                Number(b.event_id === e.id) - Number(a.event_id === e.id),
+            )[0]
           return {
             event: e,
             discount,
             discountKind: lastReason ? kindForLedgerReason(lastReason.reason) : undefined,
-            justification: (justs.data ?? []).find((j) => j.event_id === e.id) ?? null,
+            justification: covering ?? null,
           }
         })
     },
@@ -108,10 +125,7 @@ function LeaderJustifyForm({ target, onClose }: { target: JustifyTarget; onClose
   const events = useMemberEventsForLeader(target.memberId)
   const list = events.data ?? []
   const [eventId, setEventId] = useState<string | undefined>(target.eventId)
-  const chosenId =
-    eventId ??
-    list.find((x) => x.discount > 0 && x.justification?.status !== 'approved')?.event.id ??
-    list[0]?.event.id
+  const chosenId = eventId ?? list.find((x) => x.discount > 0)?.event.id ?? list[0]?.event.id
   const chosen = list.find((x) => x.event.id === chosenId)
   const [kind, setKind] = useState<Kind | undefined>(target.kind)
   const effectiveKind: Kind =
@@ -119,6 +133,8 @@ function LeaderJustifyForm({ target, onClose }: { target: JustifyTarget; onClose
   const [reason, setReason] = useState('')
   const [error, setError] = useState<string | null>(null)
   const alreadyApproved = chosen?.justification?.status === 'approved'
+  const canRefundApproved = Boolean(alreadyApproved && chosen && chosen.discount > 0)
+  const blocked = alreadyApproved && !canRefundApproved
 
   const save = useMutation({
     mutationFn: async () => {
@@ -127,7 +143,7 @@ function LeaderJustifyForm({ target, onClose }: { target: JustifyTarget; onClose
         p_event_id: chosenId,
         p_ministry_member_id: target.memberId,
         p_kind: effectiveKind,
-        p_reason: reason.trim(),
+        p_reason: reason.trim() || chosen?.justification?.reason || '',
       })
       if (err) throw err
     },
@@ -167,6 +183,7 @@ function LeaderJustifyForm({ target, onClose }: { target: JustifyTarget; onClose
               onChange={(e) => {
                 setEventId(e.target.value)
                 setKind(undefined)
+                setError(null)
               }}
             >
               {list.map((x) => (
@@ -186,11 +203,16 @@ function LeaderJustifyForm({ target, onClose }: { target: JustifyTarget; onClose
             )}
           >
             Já existe aviso de {chosen.justification.kind === 'late' ? 'atraso' : 'falta'} (
-            {STATUS_TEXT[chosen.justification.status] ?? chosen.justification.status}): “
-            {chosen.justification.reason}”.
-            {alreadyApproved
-              ? ' Nada a fazer.'
-              : ' Ao salvar, ele é aprovado com o motivo abaixo (o original fica no histórico).'}
+            {STATUS_TEXT[chosen.justification.status] ?? chosen.justification.status}
+            {chosen.justification.event_id !== chosen.event.id && chosen.justification.events
+              ? ` em ${chosen.justification.events.title}`
+              : ''}
+            ): “{chosen.justification.reason}”.
+            {canRefundApproved
+              ? ` O desconto de −${chosen.discount} ainda não voltou — clique abaixo para devolver os pontos.`
+              : alreadyApproved
+                ? ' Nada a fazer.'
+                : ' Ao salvar, ele é aprovado com o motivo abaixo (o original fica no histórico).'}
           </p>
         )}
         {chosen && chosen.discount > 0 && !alreadyApproved && (
@@ -199,33 +221,46 @@ function LeaderJustifyForm({ target, onClose }: { target: JustifyTarget; onClose
             Volta ao salvar.
           </p>
         )}
-        <FormField id="lj-kind" label="Tipo">
-          <NativeSelect
-            id="lj-kind"
-            value={effectiveKind}
-            onChange={(e) => setKind(e.target.value as Kind)}
-          >
-            <option value="absence">Falta</option>
-            <option value="late">Atraso</option>
-          </NativeSelect>
-        </FormField>
-        <FormField id="lj-reason" label="Motivo">
-          <Input
-            id="lj-reason"
-            value={reason}
-            maxLength={300}
-            placeholder="Ex.: estava internada; avisou por telefone"
-            onChange={(e) => setReason(e.target.value)}
-          />
-        </FormField>
+        {!canRefundApproved && (
+          <>
+            <FormField id="lj-kind" label="Tipo">
+              <NativeSelect
+                id="lj-kind"
+                value={effectiveKind}
+                onChange={(e) => setKind(e.target.value as Kind)}
+              >
+                <option value="absence">Falta</option>
+                <option value="late">Atraso</option>
+              </NativeSelect>
+            </FormField>
+            <FormField id="lj-reason" label="Motivo">
+              <Input
+                id="lj-reason"
+                value={reason}
+                maxLength={300}
+                placeholder="Ex.: estava internada; avisou por telefone"
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </FormField>
+          </>
+        )}
         {error && <p className="text-destructive text-sm">{error}</p>}
       </div>
       <DialogFooter>
         <Button
           onClick={() => save.mutate()}
-          disabled={save.isPending || reason.trim().length < 3 || !chosenId || alreadyApproved}
+          disabled={
+            save.isPending ||
+            !chosenId ||
+            blocked ||
+            (!canRefundApproved && reason.trim().length < 3)
+          }
         >
-          {save.isPending ? 'Salvando…' : 'Registrar e aprovar'}
+          {save.isPending
+            ? 'Salvando…'
+            : canRefundApproved
+              ? 'Devolver pontos'
+              : 'Registrar e aprovar'}
         </Button>
       </DialogFooter>
     </>
