@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ChevronDown,
   ChevronLeft,
+  ChevronUp,
   Copy,
   ExternalLink,
   Layers,
@@ -91,6 +92,7 @@ export function SongPage() {
   const [fontScale, setFontScale] = useState(1)
   const [scrolling, setScrolling] = useState(false)
   const [speedIdx, setSpeedIdx] = useState(1)
+  const [collapsed, setCollapsed] = useState(false)
   useAutoScroll(scrolling, SPEEDS[speedIdx] ?? 20, () => setScrolling(false))
   const files = useSongFiles(songId)
   const engine = useAudioEngine()
@@ -203,9 +205,16 @@ export function SongPage() {
         )}
       </header>
 
-      <div className="bg-background sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b px-5 pt-2 pb-3">
+      <div
+        className={cn(
+          'bg-background sticky top-0 z-10 border-b',
+          collapsed
+            ? 'flex items-center gap-2 px-3 py-2'
+            : 'flex flex-wrap items-center gap-2 px-5 pt-2 pb-3',
+        )}
+      >
         {multitrackOn && (
-          <div className="mb-1 w-full">
+          <div className={collapsed ? 'flex min-w-0 flex-1' : 'mb-1 w-full'}>
             <MultitrackBar
               songId={s.id}
               mix={mix}
@@ -215,14 +224,16 @@ export function SongPage() {
               beats={beatsPerBar(s.time_signature)}
               engine={multitrack}
               onOpenMixer={openMixer}
+              minimized={collapsed}
             />
           </div>
         )}
         {audio && !multitrackOn && (
-          <div className="mb-1 w-full">
+          <div className={collapsed ? 'flex min-w-0 flex-1' : 'mb-1 w-full'}>
             <AudioPlayer
               key={audio.id}
               compact
+              minimized={collapsed}
               file={audio}
               files={audios}
               onSelect={(next) => {
@@ -245,128 +256,180 @@ export function SongPage() {
             />
           </div>
         )}
-        {!multitrackOn && audios.length >= 2 && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="mb-1"
-            onClick={() => {
-              if (mix.tracks.length === 0) return openMixer()
-              engine.pause()
-              updateMix(s.id, (m) => ({ ...m, active: true }))
-            }}
-          >
-            <Layers aria-hidden="true" />
-            {mix.tracks.length
-              ? `Multitracks · ${mix.tracks.length} faixas`
-              : 'Multitracks: tocar várias faixas juntas'}
-          </Button>
-        )}
-        <Button
-          variant="outline"
-          size="icon"
-          className="font-mono text-lg"
-          aria-label="Baixar meio tom"
-          onClick={() => changeKey(-1)}
-        >
-          −
-        </Button>
-        <div className="flex min-w-16 flex-col items-center">
-          <span className="text-muted-foreground text-[11px]">TOM</span>
-          <span className="text-primary font-mono text-xl font-semibold">{currentKey ?? '—'}</span>
-          {linked && <span className="text-muted-foreground text-[10px]">cifra e áudio</span>}
-        </div>
-        <Button
-          variant="outline"
-          size="icon"
-          className="font-mono text-lg"
-          aria-label="Subir meio tom"
-          onClick={() => changeKey(1)}
-        >
-          +
-        </Button>
-        <div className="flex-1" />
-        <Button
-          variant="outline"
-          size="sm"
-          aria-pressed={lyricsOnly}
-          className={cn(lyricsOnly && 'border-primary text-primary')}
-          onClick={() => setLyricsOnly((v) => !v)}
-        >
-          Só letra
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          aria-pressed={scrolling}
-          className={cn(scrolling && 'border-primary text-primary')}
-          onClick={() => setScrolling((v) => !v)}
-        >
-          {scrolling ? <Pause aria-hidden="true" /> : <ArrowDown aria-hidden="true" />}
-          Rolagem
-        </Button>
-        <div className="text-muted-foreground flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
-          <span className="flex items-center gap-1">
-            Letra
+        {collapsed ? (
+          <>
+            {!multitrackOn && !audio && (
+              <span className="min-w-0 flex-1 truncate text-sm font-semibold">{s.title}</span>
+            )}
+            {currentKey && (
+              <span
+                className="text-primary shrink-0 font-mono text-sm font-semibold"
+                title={`Tom atual: ${currentKey}`}
+              >
+                {currentKey}
+              </span>
+            )}
+            {scrolling && (
+              <Button
+                variant="outline"
+                size="icon"
+                className="border-primary text-primary size-11 shrink-0"
+                aria-label="Pausar rolagem"
+                onClick={() => setScrolling(false)}
+              >
+                <Pause className="size-4" aria-hidden="true" />
+              </Button>
+            )}
             <Button
-              variant="ghost"
+              variant="outline"
               size="sm"
-              aria-label="Diminuir letra"
-              onClick={() => setFontScale((f) => Math.max(0.8, f - 0.1))}
+              className="min-h-11 shrink-0 gap-1 px-2.5 text-xs"
+              aria-expanded={false}
+              aria-label="Mostrar controles"
+              onClick={() => setCollapsed(false)}
             >
-              A−
+              <ChevronDown className="size-4" aria-hidden="true" />
+              Controles
+            </Button>
+          </>
+        ) : (
+          <>
+            {!multitrackOn && audios.length >= 2 && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="mb-1"
+                onClick={() => {
+                  if (mix.tracks.length === 0) return openMixer()
+                  engine.pause()
+                  updateMix(s.id, (m) => ({ ...m, active: true }))
+                }}
+              >
+                <Layers aria-hidden="true" />
+                {mix.tracks.length
+                  ? `Multitracks · ${mix.tracks.length} faixas`
+                  : 'Multitracks: tocar várias faixas juntas'}
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="icon"
+              className="font-mono text-lg"
+              aria-label="Baixar meio tom"
+              onClick={() => changeKey(-1)}
+            >
+              −
+            </Button>
+            <div className="flex min-w-16 flex-col items-center">
+              <span className="text-muted-foreground text-[11px]">TOM</span>
+              <span className="text-primary font-mono text-xl font-semibold">
+                {currentKey ?? '—'}
+              </span>
+              {linked && <span className="text-muted-foreground text-[10px]">cifra e áudio</span>}
+            </div>
+            <Button
+              variant="outline"
+              size="icon"
+              className="font-mono text-lg"
+              aria-label="Subir meio tom"
+              onClick={() => changeKey(1)}
+            >
+              +
+            </Button>
+            <div className="flex-1" />
+            <Button
+              variant="outline"
+              size="sm"
+              aria-pressed={lyricsOnly}
+              className={cn(lyricsOnly && 'border-primary text-primary')}
+              onClick={() => setLyricsOnly((v) => !v)}
+            >
+              Só letra
             </Button>
             <Button
-              variant="ghost"
+              variant="outline"
               size="sm"
-              aria-label="Aumentar letra"
-              onClick={() => setFontScale((f) => Math.min(1.6, f + 0.1))}
+              aria-pressed={scrolling}
+              className={cn(scrolling && 'border-primary text-primary')}
+              onClick={() => setScrolling((v) => !v)}
             >
-              A+
+              {scrolling ? <Pause aria-hidden="true" /> : <ArrowDown aria-hidden="true" />}
+              Rolagem
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              title="Copia no formato da tela (com “Só letra”, só a letra)"
-              onClick={() => void copySheet(s.chordpro, semitones, lyricsOnly, accidentals)}
-            >
-              <Copy aria-hidden="true" />
-              {lyricsOnly ? 'Copiar letra' : 'Copiar cifra'}
-            </Button>
-          </span>
-          <NoteColorPicker />
-          <AccidentalsPicker songId={s.id} />
-          {scrolling && (
-            <span className="flex items-center gap-1">
-              Velocidade
-              {SPEEDS.map((_, i) => (
+            <div className="text-muted-foreground flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
+              <span className="flex items-center gap-1">
+                Letra
                 <Button
-                  key={i}
-                  variant={i === speedIdx ? 'secondary' : 'ghost'}
+                  variant="ghost"
                   size="sm"
-                  aria-label={`Velocidade ${i + 1}`}
-                  onClick={() => setSpeedIdx(i)}
+                  aria-label="Diminuir letra"
+                  onClick={() => setFontScale((f) => Math.max(0.8, f - 0.1))}
                 >
-                  {i + 1}
+                  A−
                 </Button>
-              ))}
-            </span>
-          )}
-          {semitones !== resetSemi && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() =>
-                linked ? player.setSemitones(resetSemi - linked.audioSemi) : setSemi(null)
-              }
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Aumentar letra"
+                  onClick={() => setFontScale((f) => Math.min(1.6, f + 0.1))}
+                >
+                  A+
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  title="Copia no formato da tela (com “Só letra”, só a letra)"
+                  onClick={() => void copySheet(s.chordpro, semitones, lyricsOnly, accidentals)}
+                >
+                  <Copy aria-hidden="true" />
+                  {lyricsOnly ? 'Copiar letra' : 'Copiar cifra'}
+                </Button>
+              </span>
+              <NoteColorPicker />
+              <AccidentalsPicker songId={s.id} />
+              {scrolling && (
+                <span className="flex items-center gap-1">
+                  Velocidade
+                  {SPEEDS.map((_, i) => (
+                    <Button
+                      key={i}
+                      variant={i === speedIdx ? 'secondary' : 'ghost'}
+                      size="sm"
+                      aria-label={`Velocidade ${i + 1}`}
+                      onClick={() => setSpeedIdx(i)}
+                    >
+                      {i + 1}
+                    </Button>
+                  ))}
+                </span>
+              )}
+              {semitones !== resetSemi && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    linked ? player.setSemitones(resetSemi - linked.audioSemi) : setSemi(null)
+                  }
+                >
+                  Voltar ao tom {targetKey ? 'do culto' : linked ? 'do áudio' : 'original'}
+                </Button>
+              )}
+            </div>
+            <button
+              type="button"
+              aria-expanded={true}
+              aria-label="Recolher controles"
+              onClick={() => setCollapsed(true)}
+              className="text-muted-foreground hover:text-foreground border-border/60 -mx-5 mt-1 -mb-3 flex min-h-11 w-[calc(100%+2.5rem)] items-center justify-center gap-1.5 border-t text-xs font-medium transition-colors"
             >
-              Voltar ao tom {targetKey ? 'do culto' : linked ? 'do áudio' : 'original'}
-            </Button>
-          )}
-        </div>
+              <ChevronUp className="size-4" aria-hidden="true" />
+              Recolher controles
+            </button>
+          </>
+        )}
       </div>
 
-      {links.length > 0 && (
+      {!collapsed && links.length > 0 && (
         <nav aria-label="Links da música" className="flex flex-wrap gap-2 px-5 pt-4">
           {links.map((l) => (
             <Button key={l.url} asChild variant="outline" size="sm" className="min-h-11">
@@ -378,14 +441,16 @@ export function SongPage() {
         </nav>
       )}
 
-      <div className="px-5 pt-4">
-        <SongFiles
-          songId={s.id}
-          churchId={s.church_id}
-          canEdit={can(s.ministry_id, 'song_files')}
-          showAudioLink={audios.length === 0}
-        />
-      </div>
+      {!collapsed && (
+        <div className="px-5 pt-4">
+          <SongFiles
+            songId={s.id}
+            churchId={s.church_id}
+            canEdit={can(s.ministry_id, 'song_files')}
+            showAudioLink={audios.length === 0}
+          />
+        </div>
+      )}
 
       <article className="px-5 pt-4 pb-8">
         <div
