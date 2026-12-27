@@ -1,7 +1,13 @@
+import { useEffect, useRef, useState } from 'react'
 import { Navigate, NavLink, Outlet, useLocation, useMatch } from 'react-router'
 import { BellRing, CalendarCheck, CalendarRange } from 'lucide-react'
 
 import { AccountMenu } from '@/components/layout/AccountMenu'
+import {
+  initialScrollHideState,
+  isSongViewPath,
+  stepScrollHide,
+} from '@/components/layout/hide-on-scroll'
 import { TeamViewBanner, ViewSwitch } from '@/components/layout/ViewSwitch'
 import { NAV_ITEMS, SUPPORT_NAV_ITEMS, supportCanOpen } from '@/components/layout/nav-items'
 import { Logo } from '@/components/Logo'
@@ -19,6 +25,8 @@ export function AppLayout() {
   const wide = useMatch('/planejamento')
   // conversa aberta: tela cheia no celular (sem cabeçalho nem barra de baixo)
   const thread = useMatch('/conversas/:conversationId')
+  // cifra aberta: barra inferior some ao rolar para baixo e volta ao rolar para cima
+  const hideBottomNav = useHideOnScroll(isSongViewPath(pathname), pathname)
   useMarkAppInstalled()
   useChatRealtime(church.id)
   const conversations = useConversations(church.id)
@@ -162,8 +170,11 @@ export function AppLayout() {
         {/* Barra inferior (celular) */}
         <nav
           aria-label="Navegação principal"
+          aria-hidden={hideBottomNav || undefined}
+          inert={hideBottomNav}
           className={cn(
-            'bg-nav fixed inset-x-0 bottom-0 z-40 flex justify-around border-t px-1 pt-2 pb-[max(1.375rem,env(safe-area-inset-bottom))] md:hidden',
+            'bg-nav fixed inset-x-0 bottom-0 z-40 flex justify-around border-t px-1 pt-2 pb-[max(1.375rem,env(safe-area-inset-bottom))] transition-transform duration-200 ease-out motion-reduce:transition-none md:hidden',
+            hideBottomNav && 'pointer-events-none translate-y-full',
             (thread || supportOnly) && 'hidden',
           )}
         >
@@ -188,4 +199,27 @@ export function AppLayout() {
       </div>
     </div>
   )
+}
+
+function useHideOnScroll(active: boolean, resetKey: string): boolean {
+  const [state, setState] = useState({ key: resetKey, hidden: false })
+  const scrollRef = useRef(initialScrollHideState(0))
+
+  useEffect(() => {
+    if (!active) return
+    scrollRef.current = initialScrollHideState(window.scrollY)
+    const onScroll = () => {
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
+      const prev = scrollRef.current
+      const next = stepScrollHide(prev, window.scrollY, maxScroll)
+      scrollRef.current = next
+      if (next.hidden !== prev.hidden) {
+        setState({ key: resetKey, hidden: next.hidden })
+      }
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [active, resetKey])
+
+  return active && state.key === resetKey && state.hidden
 }
