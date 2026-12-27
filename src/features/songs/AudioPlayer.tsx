@@ -34,6 +34,7 @@ export function AudioPlayer({
   beats,
   engine,
   compact = false,
+  minimized = false,
   files,
   onSelect,
   manageHref,
@@ -44,6 +45,7 @@ export function AudioPlayer({
   beats: number
   engine: Engine
   compact?: boolean
+  minimized?: boolean
   /** Outros áudios da música (troca pelo seletor). */
   files?: AudioFile[]
   onSelect?: (file: AudioFile) => void
@@ -80,6 +82,59 @@ export function AudioPlayer({
     : engine.preparing
       ? 'Preparando tom/andamento…'
       : null
+
+  if (minimized) {
+    return (
+      <section aria-label="Player" className="flex min-w-0 flex-1 items-center gap-2.5">
+        <Button
+          size="icon"
+          className="size-11 shrink-0 rounded-full"
+          aria-label={engine.playing ? 'Pausar' : 'Tocar'}
+          disabled={engine.loading || !file.url}
+          onClick={() => void toggle()}
+        >
+          {engine.loading ? (
+            <Loader2 className="size-5 animate-spin" />
+          ) : engine.playing ? (
+            <Pause className="size-5" />
+          ) : (
+            <Play className="size-5" />
+          )}
+        </Button>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          {engine.error ? (
+            <span className="text-destructive truncate text-xs">{engine.error}</span>
+          ) : (
+            <>
+              <input
+                type="range"
+                aria-label="Posição"
+                min={0}
+                max={Math.max(1, loaded ? engine.duration : 1)}
+                step={0.5}
+                value={loaded ? engine.position : 0}
+                disabled={!loaded}
+                onChange={(e) => void engine.seek(Number(e.target.value))}
+                className="accent-primary w-full"
+              />
+              <span className="text-muted-foreground flex justify-between gap-2 font-mono text-[11px]">
+                <span className="shrink-0">
+                  {formatClock(loaded ? engine.position : 0)} /{' '}
+                  {loaded ? formatClock(engine.duration) : '—'}
+                </span>
+                {status && <span className="truncate font-sans">{status}</span>}
+                {!status && engine.rate !== 1 && (
+                  <span className="text-primary truncate">
+                    {effectiveBpm(bpm, engine.rate)} BPM
+                  </span>
+                )}
+              </span>
+            </>
+          )}
+        </div>
+      </section>
+    )
+  }
 
   return (
     <section

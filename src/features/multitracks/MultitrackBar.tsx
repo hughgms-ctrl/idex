@@ -26,6 +26,7 @@ export function MultitrackBar({
   beats,
   engine,
   onOpenMixer,
+  minimized = false,
 }: {
   songId: string
   mix: Mix
@@ -35,6 +36,7 @@ export function MultitrackBar({
   beats: number
   engine: Engine
   onOpenMixer: () => void
+  minimized?: boolean
 }) {
   const tracks = useMemo(
     () => mix.tracks.map((id) => files.find((f) => f.id === id)).filter((f): f is AudioFile => !!f),
@@ -105,6 +107,63 @@ export function MultitrackBar({
 
   const flip = (field: 'muted' | 'solo', id: string) =>
     updateMix(songId, (m) => ({ ...m, [field]: { ...m[field], [id]: !m[field][id] } }))
+
+  if (minimized) {
+    return (
+      <section aria-label="Multitracks" className="flex min-w-0 flex-1 items-center gap-2.5">
+        <Button
+          size="icon"
+          className="size-11 shrink-0 rounded-full"
+          aria-label={engine.playing ? 'Pausar' : 'Tocar as faixas'}
+          disabled={engine.loading || tracks.length === 0 || missing}
+          onClick={() => void toggle()}
+        >
+          {engine.loading || engine.buffering ? (
+            <Loader2 className="size-5 animate-spin" />
+          ) : engine.playing ? (
+            <Pause className="size-5" />
+          ) : (
+            <Play className="size-5" />
+          )}
+        </Button>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          {engine.error ? (
+            <span className="text-destructive truncate text-xs">{engine.error}</span>
+          ) : (
+            <>
+              <input
+                type="range"
+                aria-label="Posição"
+                min={0}
+                max={Math.max(1, loaded ? engine.duration : 1)}
+                step={0.5}
+                value={loaded ? engine.position : 0}
+                disabled={!loaded}
+                onChange={(e) => void engine.seek(Number(e.target.value))}
+                className="accent-primary w-full"
+              />
+              <span className="text-muted-foreground flex justify-between gap-2 font-mono text-[11px]">
+                <span className="shrink-0">
+                  {formatClock(loaded ? engine.position : 0)} /{' '}
+                  {loaded ? formatClock(engine.duration) : '—'}
+                </span>
+                {status ? (
+                  <span className="truncate font-sans">{status}</span>
+                ) : (
+                  <span className="text-primary flex items-center gap-1 truncate">
+                    <Layers className="size-3 shrink-0" aria-hidden="true" />
+                    {engine.rate !== 1
+                      ? `${effectiveBpm(bpm, engine.rate)} BPM`
+                      : `${tracks.length} faixas`}
+                  </span>
+                )}
+              </span>
+            </>
+          )}
+        </div>
+      </section>
+    )
+  }
 
   return (
     <section
