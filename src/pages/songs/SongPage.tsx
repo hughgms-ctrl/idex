@@ -189,8 +189,15 @@ export function SongPage() {
   return (
     <div className="-mx-5 -mt-5 flex flex-col md:-mx-8 md:-mt-8">
       <header className="flex items-center gap-2 px-3 pt-4 pb-1">
-        <Button variant="ghost" size="icon" aria-label="Voltar" onClick={() => navigate(-1)}>
-          <ChevronLeft className="size-[22px]" />
+        <Button
+          asChild
+          variant="ghost"
+          size="icon"
+          aria-label={eventId ? 'Voltar para o setlist' : 'Voltar para as músicas'}
+        >
+          <Link to={eventId ? `/repertorio/culto/${eventId}` : '/repertorio'}>
+            <ChevronLeft className="size-[22px]" />
+          </Link>
         </Button>
         <div className="flex min-w-0 flex-1 flex-col gap-px">
           <h1 className="truncate text-[17px] font-semibold">{s.title}</h1>
