@@ -91,9 +91,9 @@ export function SongPage() {
   const [lyricsOnly, setLyricsOnly] = useState(false)
   const [fontScale, setFontScale] = useState(1)
   const [scrolling, setScrolling] = useState(false)
-  const [speedIdx, setSpeedIdx] = useState(1)
-  const [collapsed, setCollapsed] = useState(false)
-  useAutoScroll(scrolling, SPEEDS[speedIdx] ?? 20, () => setScrolling(false))
+  const [speedIdx, setSpeedIdx] = useState(0)
+  const [collapsed, setCollapsed] = useState(true)
+  useAutoScroll(scrolling, SPEEDS[speedIdx] ?? 12, () => setScrolling(false))
   const files = useSongFiles(songId)
   const engine = useAudioEngine()
   const multitrack = useMultitrack()
@@ -269,17 +269,20 @@ export function SongPage() {
                 {currentKey}
               </span>
             )}
-            {scrolling && (
-              <Button
-                variant="outline"
-                size="icon"
-                className="border-primary text-primary size-11 shrink-0"
-                aria-label="Pausar rolagem"
-                onClick={() => setScrolling(false)}
-              >
+            <Button
+              variant="outline"
+              size="icon"
+              aria-pressed={scrolling}
+              aria-label={scrolling ? 'Pausar rolagem' : 'Iniciar rolagem'}
+              className={cn('size-11 shrink-0', scrolling && 'border-primary text-primary')}
+              onClick={() => setScrolling((v) => !v)}
+            >
+              {scrolling ? (
                 <Pause className="size-4" aria-hidden="true" />
-              </Button>
-            )}
+              ) : (
+                <ArrowDown className="size-4" aria-hidden="true" />
+              )}
+            </Button>
             <Button
               variant="outline"
               size="sm"
