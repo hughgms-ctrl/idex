@@ -13,6 +13,7 @@ import {
   Pencil,
 } from 'lucide-react'
 
+import { useUser } from '@/auth/auth-context'
 import { ErrorState } from '@/components/ErrorState'
 import { FullScreenLoader } from '@/components/FullScreenLoader'
 import { Button } from '@/components/ui/button'
@@ -21,6 +22,7 @@ import { AudioPlayer, type AudioFile } from '@/features/songs/AudioPlayer'
 import { ChordSheet } from '@/features/songs/ChordSheet'
 import { beatsPerBar } from '@/features/songs/audio-math'
 import { readChordPro, sheetToHtml, sheetToText } from '@/features/songs/chordpro'
+import { FONT_SCALE_STEP, stepFontScale, useFontScale } from '@/features/songs/font-scale'
 import { NOTE_COLORS, setNoteColor, useNoteColor } from '@/features/songs/note-color'
 import {
   ACCIDENTAL_OPTIONS,
@@ -82,6 +84,7 @@ export function SongPage() {
   const { songId = '' } = useParams()
   const [params] = useSearchParams()
   const navigate = useNavigate()
+  const user = useUser()
   const { can } = useChurch()
   const song = useSong(songId)
   const eventId = params.get('culto') ?? undefined
@@ -89,7 +92,7 @@ export function SongPage() {
   const targetKey = params.get('tom')
   const [semi, setSemi] = useState<number | null>(null)
   const [lyricsOnly, setLyricsOnly] = useState(false)
-  const [fontScale, setFontScale] = useState(1)
+  const fontScale = useFontScale(user.id)
   const [scrolling, setScrolling] = useState(false)
   const [speedIdx, setSpeedIdx] = useState(0)
   const [collapsed, setCollapsed] = useState(true)
@@ -373,7 +376,7 @@ export function SongPage() {
                   variant="ghost"
                   size="sm"
                   aria-label="Diminuir letra"
-                  onClick={() => setFontScale((f) => Math.max(0.8, f - 0.1))}
+                  onClick={() => stepFontScale(user.id, -FONT_SCALE_STEP)}
                 >
                   A−
                 </Button>
@@ -381,7 +384,7 @@ export function SongPage() {
                   variant="ghost"
                   size="sm"
                   aria-label="Aumentar letra"
-                  onClick={() => setFontScale((f) => Math.min(1.6, f + 0.1))}
+                  onClick={() => stepFontScale(user.id, FONT_SCALE_STEP)}
                 >
                   A+
                 </Button>
