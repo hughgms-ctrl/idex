@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import {
@@ -83,13 +83,19 @@ function linkedAudio(
 export function SongPage() {
   const { songId = '' } = useParams()
   const [params] = useSearchParams()
+  const targetKey = params.get('tom')
+  // Remonta ao trocar de música (ou de tom na URL) para zerar estado, áudio e rolagem.
+  return <SongView key={`${songId}:${targetKey ?? ''}`} songId={songId} targetKey={targetKey} />
+}
+
+function SongView({ songId, targetKey }: { songId: string; targetKey: string | null }) {
+  const [params] = useSearchParams()
   const navigate = useNavigate()
   const user = useUser()
   const { can } = useChurch()
   const song = useSong(songId)
   const eventId = params.get('culto') ?? undefined
   const setlist = useSetlist(eventId)
-  const targetKey = params.get('tom')
   const [semi, setSemi] = useState<number | null>(null)
   const [lyricsOnly, setLyricsOnly] = useState(false)
   const fontScale = useFontScale(user.id)
@@ -97,9 +103,12 @@ export function SongPage() {
   const [speedIdx, setSpeedIdx] = useState(0)
   const [collapsed, setCollapsed] = useState(true)
   useAutoScroll(scrolling, SPEEDS[speedIdx] ?? 12, () => setScrolling(false))
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0)
+  }, [])
   const files = useSongFiles(songId)
   const engine = useAudioEngine()
-  const multitrack = useMultitrack()
+  const multitrack = useMultitrack(songId)
   const storedMix = useMix(songId)
   const [audioId, setAudioId] = useState<string | null>(null)
   const canEditSong = !!song.data && can(song.data.ministry_id, 'songs')
