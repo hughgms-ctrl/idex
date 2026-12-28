@@ -10,14 +10,14 @@ const loadEngine = () => (enginePromise ??= import('@/features/multitracks/multi
 // Ao sair da tela (ex.: ir ao mixer e voltar), as faixas abertas ficam na
 // memória por alguns minutos: voltar não abre tudo de novo. Um motor só.
 const KEEP_MS = 20 * 60 * 1000
-let kept: { engine: MultitrackPlayer; key: string; timer: number } | null = null
+let kept: { engine: MultitrackPlayer; key: string; songId: string; timer: number } | null = null
 
-function keep(engine: MultitrackPlayer, key: string | null) {
+function keep(engine: MultitrackPlayer, key: string | null, songId: string) {
   release()
   if (!key) return engine.dispose()
   engine.pause()
   engine.setMetronome(false, 0, 4)
-  kept = { engine, key, timer: window.setTimeout(release, KEEP_MS) }
+  kept = { engine, key, songId, timer: window.setTimeout(release, KEEP_MS) }
 }
 
 function release() {
@@ -27,8 +27,8 @@ function release() {
   kept = null
 }
 
-function adopt(): { engine: MultitrackPlayer; key: string } | null {
-  if (!kept) return null
+function adopt(songId: string): { engine: MultitrackPlayer; key: string } | null {
+  if (!kept || kept.songId !== songId) return null
   window.clearTimeout(kept.timer)
   const k = kept
   kept = null
@@ -36,9 +36,9 @@ function adopt(): { engine: MultitrackPlayer; key: string } | null {
 }
 
 /** Várias faixas juntas: um tom, um andamento, um metrônomo; volume por faixa. */
-export function useMultitrack() {
-  // motor que ficou aberto da visita anterior a esta tela
-  const [adopted] = useState(adopt)
+export function useMultitrack(songId: string) {
+  // motor que ficou aberto da visita anterior a esta música
+  const [adopted] = useState(() => adopt(songId))
   const engine = useRef<MultitrackPlayer | null>(adopted?.engine ?? null)
   const [loadedKey, setLoadedKey] = useState<string | null>(adopted?.key ?? null)
   const [progress, setProgress] = useState<{
@@ -189,15 +189,15 @@ export function useMultitrack() {
 
   useEffect(() => {
     // modo estrito do React desmonta e monta de novo: pega o motor de volta
-    if (!engine.current) engine.current = adopt()?.engine ?? null
+    if (!engine.current) engine.current = adopt(songId)?.engine ?? null
     // o fim da música avisa esta tela (não a visita anterior)
     if (engine.current) wire(engine.current)
     return () => {
       const e = engine.current
       engine.current = null
-      if (e) keep(e, loadedRef.current)
+      if (e) keep(e, loadedRef.current, songId)
     }
-  }, [wire])
+  }, [songId, wire])
 
   return {
     loadedKey,
