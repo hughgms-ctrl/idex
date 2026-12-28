@@ -19,6 +19,7 @@ export function ChordSheet({
   fontScale = 1,
   songKey,
   songId,
+  columns = 1,
 }: {
   chordpro: string
   semitones?: number
@@ -28,6 +29,8 @@ export function ChordSheet({
   songKey?: string | null
   /** Música: a escolha de sustenido/bemol é por música. */
   songId?: string | null
+  /** Número de colunas no desktop (1, 2 ou 3). */
+  columns?: 1 | 2 | 3
 }) {
   const noteColor = useNoteColor()
   const accidentals = useAccidentals(songId, songKey)
@@ -52,14 +55,21 @@ export function ChordSheet({
 
   return (
     <div
-      className="flex flex-col gap-5"
+      className={cn(
+        'flex flex-col gap-5',
+        columns === 2 && 'md:block md:columns-2 md:gap-8',
+        columns === 3 && 'md:block md:columns-2 md:gap-8 lg:columns-3',
+      )}
       style={
         { fontSize: `${17 * fontScale}px`, '--note': noteColorValue(noteColor) } as CSSProperties
       }
       onCopy={(e) => copySelection(e, sections, lyricsOnly)}
     >
       {sections.map((section, si) => (
-        <section key={si} className="flex flex-col gap-2.5">
+        <section
+          key={si}
+          className={cn('flex flex-col gap-2.5', columns > 1 && 'md:mb-5 md:break-inside-avoid')}
+        >
           {section.label && (
             <span
               data-sheet-label={si}

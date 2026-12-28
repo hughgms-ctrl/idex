@@ -102,6 +102,7 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
   const [scrolling, setScrolling] = useState(false)
   const [speedIdx, setSpeedIdx] = useState(0)
   const [collapsed, setCollapsed] = useState(true)
+  const [columns, setColumns] = useState<1 | 2 | 3>(1)
   useAutoScroll(scrolling, SPEEDS[speedIdx] ?? 12, () => setScrolling(false))
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
@@ -409,6 +410,22 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
               </span>
               <NoteColorPicker />
               <AccidentalsPicker songId={s.id} />
+              <span className="hidden items-center gap-1 md:flex">
+                Colunas
+                {([1, 2, 3] as const).map((col) => (
+                  <Button
+                    key={col}
+                    variant={columns === col ? 'secondary' : 'ghost'}
+                    size="sm"
+                    aria-label={`${col} ${col === 1 ? 'coluna' : 'colunas'}`}
+                    aria-pressed={columns === col}
+                    className={cn(col === 3 && 'hidden lg:inline-flex')}
+                    onClick={() => setColumns(col)}
+                  >
+                    {col}
+                  </Button>
+                ))}
+              </span>
               {scrolling && (
                 <span className="flex items-center gap-1">
                   Velocidade
@@ -487,6 +504,7 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
             fontScale={fontScale}
             songKey={transposedKey}
             songId={s.id}
+            columns={columns}
           />
         </div>
         {canEditSong && (
