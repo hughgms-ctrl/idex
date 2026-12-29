@@ -2369,6 +2369,7 @@ export type Database = {
         Row: {
           artist: string | null
           bpm: number | null
+          cards_data: Json | null
           category_ids: string[]
           chordpro: string
           church_id: string
@@ -2388,6 +2389,7 @@ export type Database = {
         Insert: {
           artist?: string | null
           bpm?: number | null
+          cards_data?: Json | null
           category_ids?: string[]
           chordpro?: string
           church_id: string
@@ -2406,6 +2408,7 @@ export type Database = {
         Update: {
           artist?: string | null
           bpm?: number | null
+          cards_data?: Json | null
           category_ids?: string[]
           chordpro?: string
           church_id?: string

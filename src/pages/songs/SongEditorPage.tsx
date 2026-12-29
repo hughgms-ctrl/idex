@@ -4,7 +4,7 @@ import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { ArrowLeft, Trash2, Wand2 } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Layers, Trash2, Wand2 } from 'lucide-react'
 import { z } from 'zod'
 
 import { useUser } from '@/auth/auth-context'
@@ -24,7 +24,9 @@ import { CategoryChips } from '@/features/songs/CategoryChips'
 import { useSongCategories } from '@/features/songs/categories'
 import { CapoFix } from '@/features/songs/CapoFix'
 import { CifraClubImport } from '@/features/songs/CifraClubImport'
+import { SongCardsEditor } from '@/features/songs/SongCardsManager'
 import { stripCapoLines, transposeChordPro } from '@/features/songs/capo'
+import { readChordCards } from '@/features/songs/chord-cards'
 import {
   chordsOverWordsToChordPro,
   cleanPastedText,
@@ -35,6 +37,7 @@ import { errorMessage } from '@/lib/errors'
 import { KEY_OPTIONS, normalizeKey } from '@/lib/music'
 import { removeSongStorage } from '@/features/songs/song-files'
 import { supabase } from '@/lib/supabase'
+import { cn } from '@/lib/utils'
 import type { Tables } from '@/types/database'
 
 const schema = z.object({
@@ -94,6 +97,8 @@ function Editor({ song }: { song: Tables<'songs'> | null }) {
   const queryClient = useQueryClient()
   const { ministry, isLeader, can } = useChurch()
   const [view, setView] = useState<'texto' | 'previa'>('texto')
+  const [cardsOpen, setCardsOpen] = useState(false)
+  const existingCards = song ? readChordCards(song.cards_data) : null
   const categories = useSongCategories(ministry?.id).data ?? []
   const [categoryIds, setCategoryIds] = useState<string[]>(song?.category_ids ?? [])
   const form = useForm<Values>({
@@ -417,6 +422,39 @@ function Editor({ song }: { song: Tables<'songs'> | null }) {
           </Button>
         </div>
       </form>
+
+      {song && (
+        <section
+          aria-label="Cards da cifra"
+          className="bg-card mt-6 flex flex-col gap-3 rounded-2xl border p-4"
+        >
+          <button
+            type="button"
+            aria-expanded={cardsOpen}
+            onClick={() => setCardsOpen((v) => !v)}
+            className="hover:text-primary flex min-h-9 items-center justify-between gap-2 text-left text-[15px] font-semibold transition-colors"
+          >
+            <span className="flex items-center gap-2">
+              <Layers className="text-primary size-4 shrink-0" aria-hidden="true" />
+              Cards da cifra (JSON)
+              {existingCards && (
+                <span className="text-muted-foreground text-xs font-normal">
+                  ({existingCards.cards.length}{' '}
+                  {existingCards.cards.length === 1 ? 'card' : 'cards'})
+                </span>
+              )}
+            </span>
+            <ChevronDown
+              aria-hidden="true"
+              className={cn(
+                'text-muted-foreground size-4 transition-transform',
+                cardsOpen && 'rotate-180',
+              )}
+            />
+          </button>
+          {cardsOpen && <SongCardsEditor song={song} />}
+        </section>
+      )}
     </>
   )
 }

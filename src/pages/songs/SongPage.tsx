@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Copy,
   ExternalLink,
+  FileText,
   Layers,
   Pause,
   Pencil,
@@ -19,11 +20,24 @@ import { FullScreenLoader } from '@/components/FullScreenLoader'
 import { Button } from '@/components/ui/button'
 import { useChurch } from '@/features/church/church-context'
 import { AudioPlayer, type AudioFile } from '@/features/songs/AudioPlayer'
+import {
+  ChordCardsReader,
+  ReaderModeToggle,
+  type NextSetlistSong,
+} from '@/features/songs/ChordCardsReader'
 import { ChordSheet } from '@/features/songs/ChordSheet'
+import { SongCardsDialog } from '@/features/songs/SongCardsManager'
 import { beatsPerBar } from '@/features/songs/audio-math'
+import {
+  hasChordCards,
+  readChordCards,
+  semitonesForDeck,
+  transposeChordCardsDeck,
+} from '@/features/songs/chord-cards'
 import { readChordPro, sheetToHtml, sheetToText } from '@/features/songs/chordpro'
 import { FONT_SCALE_STEP, stepFontScale, useFontScale } from '@/features/songs/font-scale'
 import { NOTE_COLORS, setNoteColor, useNoteColor } from '@/features/songs/note-color'
+import { setReaderMode, useReaderMode } from '@/features/songs/reader-mode'
 import {
   ACCIDENTAL_OPTIONS,
   resolveAccidentals,
@@ -101,6 +115,8 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
   const [semi, setSemi] = useState<number | null>(null)
   const [lyricsOnly, setLyricsOnly] = useState(false)
   const fontScale = useFontScale(user.id)
+  const readerMode = useReaderMode(user.id)
+  const [cardsDialogOpen, setCardsDialogOpen] = useState(false)
   const [scrolling, setScrolling] = useState(false)
   const [speedIdx, setSpeedIdx] = useState(0)
   const [collapsed, setCollapsed] = useState(true)
@@ -205,6 +221,58 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
     .filter(Boolean)
     .join(' · ')
 
+  const rawDeck = readChordCards(s.cards_data)
+  const listHref = eventId ? `/repertorio/culto/${eventId}` : '/repertorio'
+  const nextSongUrl =
+    next && event
+      ? `/repertorio/${next.song_id}?culto=${event.id}${next.key ? `&tom=${encodeURIComponent(next.key)}` : ''}`
+      : null
+  const nextSongInfo: NextSetlistSong | null =
+    next && next.songs
+      ? {
+          songId: next.song_id,
+          title: next.songs.title,
+          key: next.key ?? next.songs.original_key ?? null,
+          singerName: next.ministry_members?.profiles?.full_name?.trim()
+            ? firstName(next.ministry_members.profiles.full_name)
+            : null,
+          hasCards: hasChordCards(next.songs.cards_data),
+        }
+      : null
+
+  if (readerMode === 'cards' && rawDeck) {
+    const deckSemi = semitonesForDeck(rawDeck.song.originalKey, transposedKey, semitones)
+    const { deck: transposedDeck, currentKey: cardKey } = transposeChordCardsDeck(
+      rawDeck,
+      deckSemi,
+      accidentalsPref,
+    )
+    return (
+      <>
+        <ChordCardsReader
+          deck={transposedDeck}
+          songTitle={s.title}
+          currentKey={cardKey}
+          nextSong={nextSongInfo}
+          inSetlist={Boolean(eventId && setlist.data)}
+          onSwitchToStandard={() => setReaderMode(user.id, 'standard')}
+          onExit={() => navigate(listHref)}
+          onOpenNextCards={() => {
+            if (nextSongUrl) navigate(nextSongUrl, { replace: true })
+          }}
+          onOpenNextStandard={() => {
+            setReaderMode(user.id, 'standard')
+            if (nextSongUrl) navigate(nextSongUrl, { replace: true })
+          }}
+          onBackToList={() => navigate(listHref)}
+        />
+        {canEditSong && (
+          <SongCardsDialog open={cardsDialogOpen} onOpenChange={setCardsDialogOpen} song={s} />
+        )}
+      </>
+    )
+  }
+
   return (
     <div className="-mx-5 -mt-5 flex flex-col md:-mx-8 md:-mt-8">
       <header className="flex items-center gap-2 px-3 pt-4 pb-1">
@@ -214,7 +282,7 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
           size="icon"
           aria-label={eventId ? 'Voltar para o setlist' : 'Voltar para as músicas'}
         >
-          <Link to={eventId ? `/repertorio/culto/${eventId}` : '/repertorio'}>
+          <Link to={listHref}>
             <ChevronLeft className="size-[22px]" />
           </Link>
         </Button>
@@ -222,6 +290,11 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
           <h1 className="truncate text-[17px] font-semibold">{s.title}</h1>
           {subtitle && <p className="text-muted-foreground truncate text-xs">{subtitle}</p>}
         </div>
+        <ReaderModeToggle
+          mode={readerMode}
+          compact
+          onChange={(nextMode) => setReaderMode(user.id, nextMode)}
+        />
         {canEditSong && (
           <Button asChild variant="ghost" size="icon" aria-label="Editar música">
             <Link to={`/repertorio/${s.id}/editar`}>
@@ -231,335 +304,396 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
         )}
       </header>
 
-      <div
-        className={cn(
-          'bg-background sticky top-0 z-10 border-b',
-          collapsed
-            ? 'flex items-center gap-2 px-3 py-2'
-            : 'flex max-h-[85dvh] flex-wrap items-center gap-2 overflow-y-auto px-5 pt-2 pb-3',
-        )}
-      >
-        {multitrackOn && (
-          <div className={collapsed ? 'flex min-w-0 flex-1' : 'mb-1 w-full'}>
-            <MultitrackBar
-              songId={s.id}
-              mix={mix}
-              files={audios}
-              songBpm={s.bpm}
-              songKey={s.original_key}
-              beats={beatsPerBar(s.time_signature)}
-              engine={multitrack}
-              onOpenMixer={openMixer}
-              minimized={collapsed}
-            />
+      {readerMode === 'cards' && !rawDeck ? (
+        <section
+          data-cards-empty
+          className="mx-auto flex max-w-md flex-col items-center gap-4 px-5 py-16 text-center"
+        >
+          <div className="bg-card flex size-14 items-center justify-center rounded-2xl border">
+            <Layers className="text-muted-foreground size-7" aria-hidden="true" />
           </div>
-        )}
-        {audio && !multitrackOn && (
-          <div className={collapsed ? 'flex min-w-0 flex-1' : 'mb-1 w-full'}>
-            <AudioPlayer
-              key={audio.id}
-              compact
-              minimized={collapsed}
-              file={audio}
-              files={audios}
-              onSelect={(next) => {
-                const wasPlaying = engine.playing
-                engine.pause()
-                setAudioId(next.id)
-                if (next.url) {
-                  void engine
-                    .load(next.url, next.id, s.id)
-                    .then((ok) => (ok && wasPlaying ? engine.play() : undefined))
-                }
-              }}
-              songBpm={s.bpm}
-              songKey={s.original_key}
-              beats={beatsPerBar(s.time_signature)}
-              engine={engine}
-              manageHref={
-                can(s.ministry_id, 'song_files') ? `/repertorio/${s.id}/audios` : undefined
-              }
-            />
+          <div className="flex flex-col gap-1.5">
+            <h2 className="text-lg font-semibold">Esta música ainda não tem cards</h2>
+            <p className="text-muted-foreground text-sm">
+              Enquanto os cards não forem cadastrados, você pode usar a cifra no formato Padrão.
+            </p>
           </div>
-        )}
-        {collapsed ? (
-          <>
-            {!multitrackOn && !audio && (
-              <span className="min-w-0 flex-1 truncate text-sm font-semibold">{s.title}</span>
-            )}
-            {currentKey && (
-              <span
-                className="text-primary shrink-0 font-mono text-sm font-semibold"
-                title={`Tom atual: ${currentKey}`}
-              >
-                {currentKey}
-              </span>
-            )}
-            <Button
-              variant="outline"
-              size="icon"
-              aria-pressed={scrolling}
-              aria-label={scrolling ? 'Pausar rolagem' : 'Iniciar rolagem'}
-              className={cn('size-11 shrink-0', scrolling && 'border-primary text-primary')}
-              onClick={() => setScrolling((v) => !v)}
-            >
-              {scrolling ? (
-                <Pause className="size-4" aria-hidden="true" />
-              ) : (
-                <ArrowDown className="size-4" aria-hidden="true" />
-              )}
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+            <Button type="button" onClick={() => setReaderMode(user.id, 'standard')}>
+              <FileText className="size-4" aria-hidden="true" />
+              Voltar ao formato Padrão
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="min-h-11 shrink-0 gap-1 px-2.5 text-xs"
-              aria-expanded={false}
-              aria-label="Mostrar controles"
-              onClick={() => setCollapsed(false)}
-            >
-              <ChevronDown className="size-4" aria-hidden="true" />
-              Controles
-            </Button>
-          </>
-        ) : (
-          <>
-            {!multitrackOn && audios.length >= 2 && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="mb-1"
-                onClick={() => {
-                  if (mix.tracks.length === 0) return openMixer()
-                  engine.pause()
-                  updateMix(s.id, (m) => ({ ...m, active: true }))
-                }}
-              >
-                <Layers aria-hidden="true" />
-                {mix.tracks.length
-                  ? `Multitracks · ${mix.tracks.length} faixas`
-                  : 'Multitracks: tocar várias faixas juntas'}
+            {canEditSong && (
+              <Button type="button" variant="outline" onClick={() => setCardsDialogOpen(true)}>
+                <Layers className="size-4" aria-hidden="true" />
+                Cadastrar cards
               </Button>
             )}
-            <div className="flex w-full flex-wrap items-center justify-between gap-2">
-              <div className="flex shrink-0 items-center gap-1.5">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="font-mono text-lg"
-                  aria-label="Baixar meio tom"
-                  onClick={() => changeKey(-1)}
-                >
-                  −
-                </Button>
-                <div className="flex min-w-14 flex-col items-center">
-                  <span className="text-muted-foreground text-[11px]">TOM</span>
-                  <span className="text-primary font-mono text-xl font-semibold">
-                    {currentKey ?? '—'}
-                  </span>
-                  {linked && (
-                    <span className="text-muted-foreground text-[10px] whitespace-nowrap">
-                      cifra e áudio
-                    </span>
-                  )}
-                </div>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="font-mono text-lg"
-                  aria-label="Subir meio tom"
-                  onClick={() => changeKey(1)}
-                >
-                  +
-                </Button>
+          </div>
+          {canEditSong && (
+            <SongCardsDialog open={cardsDialogOpen} onOpenChange={setCardsDialogOpen} song={s} />
+          )}
+        </section>
+      ) : (
+        <>
+          <div
+            className={cn(
+              'bg-background sticky top-0 z-10 border-b',
+              collapsed
+                ? 'flex items-center gap-2 px-3 py-2'
+                : 'flex max-h-[85dvh] flex-wrap items-center gap-2 overflow-y-auto px-5 pt-2 pb-3',
+            )}
+          >
+            {multitrackOn && (
+              <div className={collapsed ? 'flex min-w-0 flex-1' : 'mb-1 w-full'}>
+                <MultitrackBar
+                  songId={s.id}
+                  mix={mix}
+                  files={audios}
+                  songBpm={s.bpm}
+                  songKey={s.original_key}
+                  beats={beatsPerBar(s.time_signature)}
+                  engine={multitrack}
+                  onOpenMixer={openMixer}
+                  minimized={collapsed}
+                />
               </div>
-              <div className="flex shrink-0 items-center gap-2">
+            )}
+            {audio && !multitrackOn && (
+              <div className={collapsed ? 'flex min-w-0 flex-1' : 'mb-1 w-full'}>
+                <AudioPlayer
+                  key={audio.id}
+                  compact
+                  minimized={collapsed}
+                  file={audio}
+                  files={audios}
+                  onSelect={(next) => {
+                    const wasPlaying = engine.playing
+                    engine.pause()
+                    setAudioId(next.id)
+                    if (next.url) {
+                      void engine
+                        .load(next.url, next.id, s.id)
+                        .then((ok) => (ok && wasPlaying ? engine.play() : undefined))
+                    }
+                  }}
+                  songBpm={s.bpm}
+                  songKey={s.original_key}
+                  beats={beatsPerBar(s.time_signature)}
+                  engine={engine}
+                  manageHref={
+                    can(s.ministry_id, 'song_files') ? `/repertorio/${s.id}/audios` : undefined
+                  }
+                />
+              </div>
+            )}
+            {collapsed ? (
+              <>
+                {!multitrackOn && !audio && (
+                  <span className="min-w-0 flex-1 truncate text-sm font-semibold">{s.title}</span>
+                )}
+                {currentKey && (
+                  <span
+                    className="text-primary shrink-0 font-mono text-sm font-semibold"
+                    title={`Tom atual: ${currentKey}`}
+                  >
+                    {currentKey}
+                  </span>
+                )}
                 <Button
                   variant="outline"
-                  size="sm"
-                  aria-pressed={lyricsOnly}
-                  className={cn(lyricsOnly && 'border-primary text-primary')}
-                  onClick={() => setLyricsOnly((v) => !v)}
-                >
-                  Só letra
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
+                  size="icon"
                   aria-pressed={scrolling}
-                  className={cn(scrolling && 'border-primary text-primary')}
+                  aria-label={scrolling ? 'Pausar rolagem' : 'Iniciar rolagem'}
+                  className={cn('size-11 shrink-0', scrolling && 'border-primary text-primary')}
                   onClick={() => setScrolling((v) => !v)}
                 >
-                  {scrolling ? <Pause aria-hidden="true" /> : <ArrowDown aria-hidden="true" />}
-                  Rolagem
+                  {scrolling ? (
+                    <Pause className="size-4" aria-hidden="true" />
+                  ) : (
+                    <ArrowDown className="size-4" aria-hidden="true" />
+                  )}
                 </Button>
-              </div>
-            </div>
-            {scrolling && (
-              <div className="text-muted-foreground flex w-full items-center justify-end gap-1 text-xs">
-                <span>Velocidade</span>
-                {SPEEDS.map((_, i) => (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="min-h-11 shrink-0 gap-1 px-2.5 text-xs"
+                  aria-expanded={false}
+                  aria-label="Mostrar controles"
+                  onClick={() => setCollapsed(false)}
+                >
+                  <ChevronDown className="size-4" aria-hidden="true" />
+                  Controles
+                </Button>
+              </>
+            ) : (
+              <>
+                {!multitrackOn && audios.length >= 2 && (
                   <Button
-                    key={i}
-                    variant={i === speedIdx ? 'secondary' : 'ghost'}
+                    variant="outline"
                     size="sm"
-                    aria-label={`Velocidade ${i + 1}`}
-                    onClick={() => setSpeedIdx(i)}
+                    className="mb-1"
+                    onClick={() => {
+                      if (mix.tracks.length === 0) return openMixer()
+                      engine.pause()
+                      updateMix(s.id, (m) => ({ ...m, active: true }))
+                    }}
                   >
-                    {i + 1}
+                    <Layers aria-hidden="true" />
+                    {mix.tracks.length
+                      ? `Multitracks · ${mix.tracks.length} faixas`
+                      : 'Multitracks: tocar várias faixas juntas'}
                   </Button>
-                ))}
-              </div>
+                )}
+                <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="font-mono text-lg"
+                      aria-label="Baixar meio tom"
+                      onClick={() => changeKey(-1)}
+                    >
+                      −
+                    </Button>
+                    <div className="flex min-w-14 flex-col items-center">
+                      <span className="text-muted-foreground text-[11px]">TOM</span>
+                      <span className="text-primary font-mono text-xl font-semibold">
+                        {currentKey ?? '—'}
+                      </span>
+                      {linked && (
+                        <span className="text-muted-foreground text-[10px] whitespace-nowrap">
+                          cifra e áudio
+                        </span>
+                      )}
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="font-mono text-lg"
+                      aria-label="Subir meio tom"
+                      onClick={() => changeKey(1)}
+                    >
+                      +
+                    </Button>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-pressed={lyricsOnly}
+                      className={cn(lyricsOnly && 'border-primary text-primary')}
+                      onClick={() => setLyricsOnly((v) => !v)}
+                    >
+                      Só letra
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-pressed={scrolling}
+                      className={cn(scrolling && 'border-primary text-primary')}
+                      onClick={() => setScrolling((v) => !v)}
+                    >
+                      {scrolling ? <Pause aria-hidden="true" /> : <ArrowDown aria-hidden="true" />}
+                      Rolagem
+                    </Button>
+                  </div>
+                </div>
+                {scrolling && (
+                  <div className="text-muted-foreground flex w-full items-center justify-end gap-1 text-xs">
+                    <span>Velocidade</span>
+                    {SPEEDS.map((_, i) => (
+                      <Button
+                        key={i}
+                        variant={i === speedIdx ? 'secondary' : 'ghost'}
+                        size="sm"
+                        aria-label={`Velocidade ${i + 1}`}
+                        onClick={() => setSpeedIdx(i)}
+                      >
+                        {i + 1}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+                <div className="text-muted-foreground flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
+                  <span className="flex shrink-0 items-center gap-1 whitespace-nowrap">
+                    Letra
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Diminuir letra"
+                      onClick={() => stepFontScale(user.id, -FONT_SCALE_STEP)}
+                    >
+                      A−
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Aumentar letra"
+                      onClick={() => stepFontScale(user.id, FONT_SCALE_STEP)}
+                    >
+                      A+
+                    </Button>
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="shrink-0"
+                    title="Copia no formato da tela (com “Só letra”, só a letra)"
+                    onClick={() => void copySheet(s.chordpro, semitones, lyricsOnly, accidentals)}
+                  >
+                    <Copy aria-hidden="true" />
+                    {lyricsOnly ? 'Copiar letra' : 'Copiar cifra'}
+                  </Button>
+                  <NoteColorPicker />
+                  <AccidentalsPicker songId={s.id} />
+                  <span className="hidden items-center gap-1 md:flex">
+                    Colunas
+                    {([1, 2, 3] as const).map((col) => (
+                      <Button
+                        key={col}
+                        variant={columns === col ? 'secondary' : 'ghost'}
+                        size="sm"
+                        aria-label={`${col} ${col === 1 ? 'coluna' : 'colunas'}`}
+                        aria-pressed={columns === col}
+                        className={cn(col === 3 && 'hidden lg:inline-flex')}
+                        onClick={() => setColumns(col)}
+                      >
+                        {col}
+                      </Button>
+                    ))}
+                  </span>
+                  {semitones !== resetSemi && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        linked ? player.setSemitones(resetSemi - linked.audioSemi) : setSemi(null)
+                      }
+                    >
+                      Voltar ao tom {targetKey ? 'do culto' : linked ? 'do áudio' : 'original'}
+                    </Button>
+                  )}
+                </div>
+                {links.length > 0 && <LinksToggle links={links} />}
+
+                <div className="w-full pt-1">
+                  <SongFiles
+                    songId={s.id}
+                    churchId={s.church_id}
+                    canEdit={can(s.ministry_id, 'song_files')}
+                    showAudioLink={audios.length === 0}
+                  />
+                </div>
+
+                <div className="w-full pt-1">
+                  <SongSingerKeys
+                    songId={s.id}
+                    churchId={s.church_id}
+                    ministryId={s.ministry_id}
+                    originalKey={s.original_key}
+                    currentKey={currentKey}
+                    canEdit={canEditSong || can(s.ministry_id, 'setlists')}
+                    onSelectKey={(nextKey, singerName) => {
+                      if (!s.original_key) {
+                        toast.info(`Tom de ${firstName(singerName)}: ${nextKey}`)
+                        return
+                      }
+                      const wanted = semitonesBetween(s.original_key, nextKey)
+                      if (linked) player.setSemitones(wanted - linked.audioSemi)
+                      else setSemi(wanted)
+                      toast.info(`Cifra no tom de ${firstName(singerName)} (${nextKey})`)
+                    }}
+                  />
+                </div>
+
+                {canEditSong && (
+                  <div className="w-full pt-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="min-h-10 w-full justify-between rounded-xl"
+                      onClick={() => setCardsDialogOpen(true)}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Layers className="text-primary size-4" aria-hidden="true" />
+                        Cards da cifra (JSON)
+                      </span>
+                      <span className="text-muted-foreground text-xs">
+                        {rawDeck
+                          ? `${rawDeck.cards.length} ${rawDeck.cards.length === 1 ? 'card' : 'cards'} · editar`
+                          : 'cadastrar'}
+                      </span>
+                    </Button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  aria-expanded={true}
+                  aria-label="Recolher controles"
+                  onClick={() => setCollapsed(true)}
+                  className="text-muted-foreground hover:text-foreground border-border/60 -mx-5 mt-1 -mb-3 flex min-h-11 w-[calc(100%+2.5rem)] items-center justify-center gap-1.5 border-t text-xs font-medium transition-colors"
+                >
+                  <ChevronUp className="size-4" aria-hidden="true" />
+                  Recolher controles
+                </button>
+              </>
             )}
-            <div className="text-muted-foreground flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
-              <span className="flex shrink-0 items-center gap-1 whitespace-nowrap">
-                Letra
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label="Diminuir letra"
-                  onClick={() => stepFontScale(user.id, -FONT_SCALE_STEP)}
+          </div>
+
+          <article className="px-5 pt-4 pb-8">
+            <div
+              {...(canEditSong ? doubleTap : {})}
+              className={cn(canEditSong && 'touch-manipulation')}
+              title={canEditSong ? 'Clique duas vezes para editar' : undefined}
+            >
+              <ChordSheet
+                chordpro={s.chordpro}
+                semitones={semitones}
+                lyricsOnly={lyricsOnly}
+                fontScale={fontScale}
+                songKey={transposedKey}
+                songId={s.id}
+                columns={columns}
+              />
+            </div>
+            {canEditSong && (
+              <p className="text-muted-foreground mt-6 text-xs">
+                Toque duas vezes na cifra para editar.
+              </p>
+            )}
+            {targetKey && s.original_key && targetKey !== s.original_key && (
+              <p className="text-muted-foreground mt-6 border-t pt-3 text-xs">
+                Tom original: {s.original_key}. O tom do culto foi definido pelo ministro e vale
+                para todos.
+              </p>
+            )}
+            {next && event && (
+              <Button asChild variant="outline" className="mt-6 w-full justify-between">
+                <Link
+                  to={`/repertorio/${next.song_id}?culto=${event.id}${next.key ? `&tom=${encodeURIComponent(next.key)}` : ''}`}
+                  replace
                 >
-                  A−
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label="Aumentar letra"
-                  onClick={() => stepFontScale(user.id, FONT_SCALE_STEP)}
-                >
-                  A+
-                </Button>
-              </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="shrink-0"
-                title="Copia no formato da tela (com “Só letra”, só a letra)"
-                onClick={() => void copySheet(s.chordpro, semitones, lyricsOnly, accidentals)}
-              >
-                <Copy aria-hidden="true" />
-                {lyricsOnly ? 'Copiar letra' : 'Copiar cifra'}
+                  Próxima: {next.songs?.title}
+                  <span className="text-primary font-mono">
+                    {next.key ?? next.songs?.original_key}
+                  </span>
+                </Link>
               </Button>
-              <NoteColorPicker />
-              <AccidentalsPicker songId={s.id} />
-              <span className="hidden items-center gap-1 md:flex">
-                Colunas
-                {([1, 2, 3] as const).map((col) => (
-                  <Button
-                    key={col}
-                    variant={columns === col ? 'secondary' : 'ghost'}
-                    size="sm"
-                    aria-label={`${col} ${col === 1 ? 'coluna' : 'colunas'}`}
-                    aria-pressed={columns === col}
-                    className={cn(col === 3 && 'hidden lg:inline-flex')}
-                    onClick={() => setColumns(col)}
-                  >
-                    {col}
-                  </Button>
-                ))}
-              </span>
-              {semitones !== resetSemi && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    linked ? player.setSemitones(resetSemi - linked.audioSemi) : setSemi(null)
-                  }
-                >
-                  Voltar ao tom {targetKey ? 'do culto' : linked ? 'do áudio' : 'original'}
-                </Button>
-              )}
-            </div>
-            {links.length > 0 && <LinksToggle links={links} />}
-
-            <div className="w-full pt-1">
-              <SongFiles
-                songId={s.id}
-                churchId={s.church_id}
-                canEdit={can(s.ministry_id, 'song_files')}
-                showAudioLink={audios.length === 0}
-              />
-            </div>
-
-            <div className="w-full pt-1">
-              <SongSingerKeys
-                songId={s.id}
-                churchId={s.church_id}
-                ministryId={s.ministry_id}
-                originalKey={s.original_key}
-                currentKey={currentKey}
-                canEdit={canEditSong || can(s.ministry_id, 'setlists')}
-                onSelectKey={(nextKey, singerName) => {
-                  if (!s.original_key) {
-                    toast.info(`Tom de ${firstName(singerName)}: ${nextKey}`)
-                    return
-                  }
-                  const wanted = semitonesBetween(s.original_key, nextKey)
-                  if (linked) player.setSemitones(wanted - linked.audioSemi)
-                  else setSemi(wanted)
-                  toast.info(`Cifra no tom de ${firstName(singerName)} (${nextKey})`)
-                }}
-              />
-            </div>
-
-            <button
-              type="button"
-              aria-expanded={true}
-              aria-label="Recolher controles"
-              onClick={() => setCollapsed(true)}
-              className="text-muted-foreground hover:text-foreground border-border/60 -mx-5 mt-1 -mb-3 flex min-h-11 w-[calc(100%+2.5rem)] items-center justify-center gap-1.5 border-t text-xs font-medium transition-colors"
-            >
-              <ChevronUp className="size-4" aria-hidden="true" />
-              Recolher controles
-            </button>
-          </>
-        )}
-      </div>
-
-      <article className="px-5 pt-4 pb-8">
-        <div
-          {...(canEditSong ? doubleTap : {})}
-          className={cn(canEditSong && 'touch-manipulation')}
-          title={canEditSong ? 'Clique duas vezes para editar' : undefined}
-        >
-          <ChordSheet
-            chordpro={s.chordpro}
-            semitones={semitones}
-            lyricsOnly={lyricsOnly}
-            fontScale={fontScale}
-            songKey={transposedKey}
-            songId={s.id}
-            columns={columns}
-          />
-        </div>
-        {canEditSong && (
-          <p className="text-muted-foreground mt-6 text-xs">
-            Toque duas vezes na cifra para editar.
-          </p>
-        )}
-        {targetKey && s.original_key && targetKey !== s.original_key && (
-          <p className="text-muted-foreground mt-6 border-t pt-3 text-xs">
-            Tom original: {s.original_key}. O tom do culto foi definido pelo ministro e vale para
-            todos.
-          </p>
-        )}
-        {next && event && (
-          <Button asChild variant="outline" className="mt-6 w-full justify-between">
-            <Link
-              to={`/repertorio/${next.song_id}?culto=${event.id}${next.key ? `&tom=${encodeURIComponent(next.key)}` : ''}`}
-              replace
-            >
-              Próxima: {next.songs?.title}
-              <span className="text-primary font-mono">{next.key ?? next.songs?.original_key}</span>
-            </Link>
-          </Button>
-        )}
-        {eventId && setlist.data && (
-          <Button asChild variant="ghost" className="mt-2 w-full">
-            <Link to={`/repertorio/culto/${eventId}`}>Ver setlist completo</Link>
-          </Button>
-        )}
-      </article>
+            )}
+            {eventId && setlist.data && (
+              <Button asChild variant="ghost" className="mt-2 w-full">
+                <Link to={`/repertorio/culto/${eventId}`}>Ver setlist completo</Link>
+              </Button>
+            )}
+          </article>
+          {canEditSong && (
+            <SongCardsDialog open={cardsDialogOpen} onOpenChange={setCardsDialogOpen} song={s} />
+          )}
+        </>
+      )}
     </div>
   )
 }

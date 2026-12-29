@@ -1,0 +1,233 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  beatsInTimeSignature,
+  formatSongBpm,
+  hasChordCards,
+  parseChordCardsData,
+  parseChordCardsJson,
+  sampleChordCardsJson,
+  semitonesForDeck,
+  transposeChordCardsDeck,
+} from '@/features/songs/chord-cards'
+
+// Fiel a `exemplo-isaias-9.json` entregue no pacote de referência
+const EXEMPLO_ISAIAS_9 = {
+  schemaVersion: 1,
+  song: {
+    title: 'Isaías 9',
+    artist: 'Rodolfo Abrantes',
+    originalKey: 'C',
+    timeSignature: '4/4',
+    bpm: {
+      start: 65,
+      changes: [68, 71, 75],
+      note: 'subidas, depois fixo',
+    },
+  },
+  cards: [
+    {
+      section: 'INTRO',
+      bpm: 65,
+      dynamics: 'SUAVE',
+      cue: '[intro]',
+      instruments: {
+        entering: ['guitarra'],
+        playing: [],
+        leaving: [],
+      },
+      rows: [
+        {
+          bars: [
+            {
+              chords: [
+                { chord: 'C', beats: 2 },
+                { chord: 'G/B', beats: 2 },
+              ],
+            },
+            { chords: [{ chord: 'Am', beats: 4 }] },
+          ],
+        },
+        {
+          bars: [
+            {
+              chords: [
+                { chord: 'C', beats: 2 },
+                { chord: 'G/B', beats: 2 },
+              ],
+            },
+            {
+              chords: [
+                { chord: 'Am', beats: 2 },
+                { chord: 'F', beats: 2 },
+              ],
+            },
+          ],
+        },
+        {
+          bars: [
+            {
+              chords: [
+                { chord: 'C', beats: 2 },
+                { chord: 'G/B', beats: 2 },
+              ],
+            },
+            { chords: [{ chord: 'Am', beats: 4 }] },
+          ],
+        },
+      ],
+      footerNote: '↗ click sobe: 65 → 68',
+    },
+  ],
+}
+
+describe('chord-cards (schemaVersion 1)', () => {
+  it('valida o JSON exato de exemplo-isaias-9.json', () => {
+    const res = parseChordCardsJson(JSON.stringify(EXEMPLO_ISAIAS_9))
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.data.schemaVersion).toBe(1)
+    expect(res.data.song.title).toBe('Isaías 9')
+    expect(res.data.song.originalKey).toBe('C')
+    expect(res.data.cards[0]!.rows).toHaveLength(3)
+  })
+
+  it('valida soma de tempos por compasso e aceita pickup: true para anacruse', () => {
+    const badBeats = parseChordCardsData({
+      ...EXEMPLO_ISAIAS_9,
+      cards: [
+        {
+          section: 'INTRO',
+          rows: [{ bars: [{ chords: [{ chord: 'C', beats: 3 }] }] }],
+        },
+      ],
+    })
+    expect(badBeats.ok).toBe(false)
+    if (!badBeats.ok) {
+      expect(badBeats.errors[0]).toContain('cards[0].rows[0].bars[0].chords')
+      expect(badBeats.errors[0]).toContain('esperado 4')
+    }
+
+    const withPickup = parseChordCardsData({
+      ...EXEMPLO_ISAIAS_9,
+      cards: [
+        {
+          section: 'INTRO',
+          rows: [{ bars: [{ chords: [{ chord: 'C', beats: 2 }], pickup: true }] }],
+        },
+      ],
+    })
+    expect(withPickup.ok).toBe(true)
+  })
+
+  it('recusa mais de 2 compassos por linha e acordes inválidos apontando o caminho', () => {
+    const threeBars = parseChordCardsData({
+      ...EXEMPLO_ISAIAS_9,
+      cards: [
+        {
+          section: 'INTRO',
+          rows: [
+            {
+              bars: [
+                { chords: [{ chord: 'C', beats: 4 }] },
+                { chords: [{ chord: 'G', beats: 4 }] },
+                { chords: [{ chord: 'Am', beats: 4 }] },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    expect(threeBars.ok).toBe(false)
+    if (!threeBars.ok) expect(threeBars.errors[0]).toContain('cards[0].rows[0].bars')
+
+    const badChord = parseChordCardsData({
+      ...EXEMPLO_ISAIAS_9,
+      cards: [
+        {
+          section: 'INTRO',
+          rows: [{ bars: [{ chords: [{ chord: 'Z9', beats: 4 }] }] }],
+        },
+      ],
+    })
+    expect(badChord.ok).toBe(false)
+    if (!badChord.ok) {
+      expect(badChord.errors[0]).toContain('cards[0].rows[0].bars[0].chords[0].chord')
+      expect(badChord.errors[0]).toContain('Z9')
+    }
+  })
+
+  it('transpõe raiz e baixo preservando extensões (F#m7(b5), A4(6), G/B) com acidentes coerentes', () => {
+    const parsed = parseChordCardsData({
+      schemaVersion: 1,
+      song: { title: 'Teste', originalKey: 'C', timeSignature: '4/4' },
+      cards: [
+        {
+          section: 'VERSO',
+          rows: [
+            {
+              bars: [
+                {
+                  chords: [
+                    { chord: 'C', beats: 2 },
+                    { chord: 'G/B', beats: 2 },
+                  ],
+                },
+                {
+                  chords: [
+                    { chord: 'F#m7(b5)', beats: 2 },
+                    { chord: 'A4(6)', beats: 2 },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+
+    // C -> D (+2, sustenidos)
+    const inD = transposeChordCardsDeck(parsed.data, semitonesForDeck('C', 'D'), 'auto')
+    expect(inD.currentKey).toBe('D')
+    expect(inD.deck.cards[0]!.rows[0]!.bars[0]!.chords.map((c) => c.chord)).toEqual(['D', 'A/C#'])
+    expect(inD.deck.cards[0]!.rows[0]!.bars[1]!.chords.map((c) => c.chord)).toEqual([
+      'G#m7(b5)',
+      'B4(6)',
+    ])
+
+    // C -> Bb (-2, bemóis)
+    const inBb = transposeChordCardsDeck(parsed.data, semitonesForDeck('C', 'Bb'), 'auto')
+    expect(inBb.currentKey).toBe('Bb')
+    expect(inBb.deck.cards[0]!.rows[0]!.bars[0]!.chords.map((c) => c.chord)).toEqual(['Bb', 'F/A'])
+    expect(inBb.deck.cards[0]!.rows[0]!.bars[1]!.chords.map((c) => c.chord)).toEqual([
+      'Em7(b5)',
+      'G4(6)',
+    ])
+  })
+
+  it('formata BPM numérico e progressivo corretamente e lê compassos', () => {
+    expect(beatsInTimeSignature('4/4')).toBe(4)
+    expect(beatsInTimeSignature('6/8')).toBe(6)
+    expect(formatSongBpm(72)).toEqual({ main: '72 BPM' })
+    expect(
+      formatSongBpm({ start: 65, changes: [68, 71, 75], note: 'subidas, depois fixo' }),
+    ).toEqual({ main: '65 → 68 → 71 → 75 BPM', note: 'subidas, depois fixo' })
+  })
+
+  it('sampleChordCardsJson gera modelo sempre válido para qualquer tom', () => {
+    for (const key of ['C', 'D', 'G', 'Bb', 'F#m', null]) {
+      const json = sampleChordCardsJson({ title: 'Teste', original_key: key, bpm: 80 })
+      const res = parseChordCardsJson(json)
+      expect(res.ok).toBe(true)
+      if (res.ok) expect(res.data.cards.length).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it('hasChordCards identifica músicas com e sem cards v1', () => {
+    expect(hasChordCards(null)).toBe(false)
+    expect(hasChordCards({})).toBe(false)
+    expect(hasChordCards(EXEMPLO_ISAIAS_9)).toBe(true)
+  })
+})
