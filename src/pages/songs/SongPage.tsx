@@ -236,7 +236,7 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
           'bg-background sticky top-0 z-10 border-b',
           collapsed
             ? 'flex items-center gap-2 px-3 py-2'
-            : 'flex flex-wrap items-center gap-2 px-5 pt-2 pb-3',
+            : 'flex max-h-[85dvh] flex-wrap items-center gap-2 overflow-y-auto px-5 pt-2 pb-3',
         )}
       >
         {multitrackOn && (
@@ -470,6 +470,48 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
                 </Button>
               )}
             </div>
+            {links.length > 0 && (
+              <nav aria-label="Links da música" className="flex w-full flex-wrap gap-2 pt-1">
+                {links.map((l) => (
+                  <Button key={l.url} asChild variant="outline" size="sm" className="min-h-11">
+                    <a href={l.url} target="_blank" rel="noopener noreferrer">
+                      <ExternalLink aria-hidden="true" /> {l.label}
+                    </a>
+                  </Button>
+                ))}
+              </nav>
+            )}
+
+            <div className="w-full pt-1">
+              <SongFiles
+                songId={s.id}
+                churchId={s.church_id}
+                canEdit={can(s.ministry_id, 'song_files')}
+                showAudioLink={audios.length === 0}
+              />
+            </div>
+
+            <div className="w-full pt-1">
+              <SongSingerKeys
+                songId={s.id}
+                churchId={s.church_id}
+                ministryId={s.ministry_id}
+                originalKey={s.original_key}
+                currentKey={currentKey}
+                canEdit={canEditSong || can(s.ministry_id, 'setlists')}
+                onSelectKey={(nextKey, singerName) => {
+                  if (!s.original_key) {
+                    toast.info(`Tom de ${firstName(singerName)}: ${nextKey}`)
+                    return
+                  }
+                  const wanted = semitonesBetween(s.original_key, nextKey)
+                  if (linked) player.setSemitones(wanted - linked.audioSemi)
+                  else setSemi(wanted)
+                  toast.info(`Cifra no tom de ${firstName(singerName)} (${nextKey})`)
+                }}
+              />
+            </div>
+
             <button
               type="button"
               aria-expanded={true}
@@ -483,52 +525,6 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
           </>
         )}
       </div>
-
-      {!collapsed && links.length > 0 && (
-        <nav aria-label="Links da música" className="flex flex-wrap gap-2 px-5 pt-4">
-          {links.map((l) => (
-            <Button key={l.url} asChild variant="outline" size="sm" className="min-h-11">
-              <a href={l.url} target="_blank" rel="noopener noreferrer">
-                <ExternalLink aria-hidden="true" /> {l.label}
-              </a>
-            </Button>
-          ))}
-        </nav>
-      )}
-
-      {!collapsed && (
-        <div className="px-5 pt-4">
-          <SongFiles
-            songId={s.id}
-            churchId={s.church_id}
-            canEdit={can(s.ministry_id, 'song_files')}
-            showAudioLink={audios.length === 0}
-          />
-        </div>
-      )}
-
-      {!collapsed && (
-        <div className="px-5 pt-4">
-          <SongSingerKeys
-            songId={s.id}
-            churchId={s.church_id}
-            ministryId={s.ministry_id}
-            originalKey={s.original_key}
-            currentKey={currentKey}
-            canEdit={canEditSong || can(s.ministry_id, 'setlists')}
-            onSelectKey={(nextKey, singerName) => {
-              if (!s.original_key) {
-                toast.info(`Tom de ${firstName(singerName)}: ${nextKey}`)
-                return
-              }
-              const wanted = semitonesBetween(s.original_key, nextKey)
-              if (linked) player.setSemitones(wanted - linked.audioSemi)
-              else setSemi(wanted)
-              toast.info(`Cifra no tom de ${firstName(singerName)} (${nextKey})`)
-            }}
-          />
-        </div>
-      )}
 
       <article className="px-5 pt-4 pb-8">
         <div
