@@ -470,17 +470,7 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
                 </Button>
               )}
             </div>
-            {links.length > 0 && (
-              <nav aria-label="Links da música" className="flex w-full flex-wrap gap-2 pt-1">
-                {links.map((l) => (
-                  <Button key={l.url} asChild variant="outline" size="sm" className="min-h-11">
-                    <a href={l.url} target="_blank" rel="noopener noreferrer">
-                      <ExternalLink aria-hidden="true" /> {l.label}
-                    </a>
-                  </Button>
-                ))}
-              </nav>
-            )}
+            {links.length > 0 && <LinksToggle links={links} />}
 
             <div className="w-full pt-1">
               <SongFiles
@@ -571,6 +561,42 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
         )}
       </article>
     </div>
+  )
+}
+
+/** Links da música (YouTube, Spotify…) recolhidos num toggle dentro de Controles. */
+function LinksToggle({ links }: { links: ReturnType<typeof songLinks> }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <section aria-label="Links da música" className="flex w-full flex-col gap-2 pt-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="hover:text-primary flex min-h-9 items-center gap-2 self-start text-left text-[15px] font-semibold transition-colors"
+      >
+        <ExternalLink className="text-primary size-4 shrink-0" aria-hidden="true" />
+        <span>
+          Links
+          <span className="text-muted-foreground ml-1.5 text-xs font-normal">({links.length})</span>
+        </span>
+        <ChevronDown
+          aria-hidden="true"
+          className={cn('text-muted-foreground size-4 transition-transform', open && 'rotate-180')}
+        />
+      </button>
+      {open && (
+        <nav aria-label="Lista de links" className="flex flex-wrap gap-2">
+          {links.map((l) => (
+            <Button key={l.url} asChild variant="outline" size="sm" className="min-h-11">
+              <a href={l.url} target="_blank" rel="noopener noreferrer">
+                <ExternalLink aria-hidden="true" /> {l.label}
+              </a>
+            </Button>
+          ))}
+        </nav>
+      )}
+    </section>
   )
 }
 
