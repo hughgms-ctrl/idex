@@ -1,8 +1,8 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { ArrowDown, ArrowLeft, ArrowUp, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUp, Check, Pencil, X } from 'lucide-react'
 
 import { ErrorState } from '@/components/ErrorState'
 import { FullScreenLoader } from '@/components/FullScreenLoader'
@@ -31,10 +31,13 @@ import { supabase } from '@/lib/supabase'
 
 export function SetlistPage() {
   const { eventId = '' } = useParams()
-  const { ministry } = useChurch()
+  const { ministry, viewMode } = useChurch()
   const event = useEvent(eventId)
   const setlist = useSetlist(eventId)
-  const canEdit = useCanEditSetlist(eventId).data === true
+  const canEditQuery = useCanEditSetlist(eventId)
+  const canEdit = viewMode !== 'team' && canEditQuery.data === true
+  const [editing, setEditing] = useState(false)
+  const isEditing = canEdit && editing
   const ministryId = event.data?.ministry_id ?? ministry?.id
   const songs = useSongs(canEdit ? ministryId : undefined)
   const members = useMinistryMembers(canEdit ? ministryId : undefined)
@@ -185,8 +188,28 @@ export function SetlistPage() {
         eyebrow="SETLIST"
         title={event.data.title}
         description={`${formatEventDate(event.data.starts_at)} · ${items.length} ${items.length === 1 ? 'música' : 'músicas'}`}
+        action={
+          canEdit && items.length > 0 ? (
+            <Button
+              type="button"
+              variant={isEditing ? 'secondary' : 'outline'}
+              size="sm"
+              onClick={() => setEditing((v) => !v)}
+            >
+              {isEditing ? (
+                <>
+                  <Check className="size-4" aria-hidden="true" /> Concluir
+                </>
+              ) : (
+                <>
+                  <Pencil className="size-4" aria-hidden="true" /> Editar setlist
+                </>
+              )}
+            </Button>
+          ) : undefined
+        }
       />
-      {canEdit && (
+      {isEditing && (
         <p className="text-muted-foreground text-[13px]">
           O tom escolhido aqui vale para toda a banda. Ao escolher quem canta, o tom se ajusta pelo
           histórico quando houver.
@@ -224,12 +247,12 @@ export function SetlistPage() {
                     className="flex min-h-11 min-w-0 flex-1 flex-col justify-center"
                   >
                     <span className="truncate text-[15px]">{item.songs?.title}</span>
-                    {(item.songs?.artist || (!canEdit && singerName)) && (
+                    {(item.songs?.artist || (!isEditing && singerName)) && (
                       <span className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                         {item.songs?.artist && (
                           <span className="truncate">{item.songs.artist}</span>
                         )}
-                        {!canEdit && singerName && (
+                        {!isEditing && singerName && (
                           <span className="bg-secondary text-foreground rounded-full px-2 py-0.5 text-[11px] font-medium">
                             Lead: {firstName(singerName)}
                           </span>
@@ -237,7 +260,7 @@ export function SetlistPage() {
                       </span>
                     )}
                   </Link>
-                  {canEdit ? (
+                  {isEditing ? (
                     <>
                       <div className="flex flex-col">
                         <button
@@ -281,7 +304,7 @@ export function SetlistPage() {
                   )}
                 </div>
 
-                {canEdit && (
+                {isEditing && (
                   <div className="flex items-center gap-2 pl-7">
                     <NativeSelect
                       aria-label={`Quem canta ${item.songs?.title}`}
@@ -335,7 +358,7 @@ export function SetlistPage() {
         </ol>
       )}
 
-      {canEdit && (
+      {canEdit && (isEditing || items.length === 0) && (
         <NativeSelect
           aria-label="Adicionar música"
           value=""
