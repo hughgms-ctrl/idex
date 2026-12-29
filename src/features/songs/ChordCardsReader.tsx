@@ -7,7 +7,16 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import { ArrowRight, CheckCircle2, FileText, Layers, ListMusic, X } from 'lucide-react'
+import {
+  ArrowRight,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Layers,
+  ListMusic,
+  X,
+} from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { CARD_BG, ChordCardCanvas } from '@/features/songs/ChordCardCanvas'
@@ -22,6 +31,10 @@ export type NextSetlistSong = {
   singerName: string | null
   hasCards: boolean
 }
+
+const SNAP_TRANSITION = 'transform 170ms cubic-bezier(0.22, 1, 0.36, 1)'
+/** Largura da faixa lateral sensível ao toque (20% de cada borda; meio 60% não passa). */
+const EDGE_TAP_RATIO = 0.2
 
 /** Seletor compacto Padrão / Cards (usado na tela da música e dentro do leitor de cards). */
 export function ReaderModeToggle({
@@ -45,7 +58,7 @@ export function ReaderModeToggle({
       data-no-swipe="true"
       className={cn(
         'inline-flex shrink-0 items-center rounded-xl border p-0.5 backdrop-blur-sm',
-        isLight ? 'border-black/15 bg-black/[0.04]' : 'border-white/15 bg-black/40',
+        isLight ? 'border-black/15 bg-black/[0.04]' : 'border-white/15 bg-black/50',
         className,
       )}
     >
@@ -94,13 +107,13 @@ export function ReaderModeToggle({
 }
 
 /**
- * Leitor de cifra em cards em tela cheia (100dvh × 100vw):
- * - Fundo branco contínuo igual ao do card (sem faixas estranhas);
- * - Navegação por arrasto horizontal (swipe) acompanhando o dedo com snap;
- * - Pré-renderiza o card anterior e o seguinte para arrasto sem travar;
+ * Leitor de cifra em cards v2 em tela cheia (100dvh × 100vw):
+ * - Fundo escuro contínuo (#0b0d11) com destaque verde-limão (#d4f04a);
+ * - Arrasto horizontal direto no DOM (sem re-render por frame) com snap curto (170ms);
+ * - Toque generoso nas bordas laterais (20% direita avança, 20% esquerda volta; meio não passa);
+ * - Pré-renderiza o card anterior e o seguinte para arrasto instantâneo;
  * - Última página gerada pelo sistema com seta e próxima música do setlist;
- * - Mantém tela acesa via Wake Lock API;
- * - Suporta setas do teclado no computador.
+ * - Wake Lock API + atalhos de teclado no computador.
  */
 export function ChordCardsReader({
   deck,
@@ -128,18 +141,18 @@ export function ChordCardsReader({
   const totalCards = deck.cards.length
   const finalIndex = totalCards
   const [index, setIndex] = useState(0)
-  const [dragX, setDragX] = useState(0)
-  const [dragging, setDragging] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
+  const trackRef = useRef<HTMLDivElement>(null)
   const gestureRef = useRef<{
     pointerId: number
     startX: number
     startY: number
     startTime: number
-    moved: boolean
   } | null>(null)
 
   const canSwipePastEnd = Boolean(nextSong && nextSong.hasCards)
+  const canGoPrev = index > 0
+  const canGoNext = index < finalIndex || canSwipePastEnd
 
   useWakeLock(true)
 
@@ -153,6 +166,14 @@ export function ChordCardsReader({
       document.documentElement.style.overscrollBehaviorX = prevOverscroll
     }
   }, [])
+
+  // Mantém a posição da trilha sincronizada quando o índice muda (toque nas bordas ou teclado).
+  useEffect(() => {
+    const track = trackRef.current
+    if (!track) return
+    track.style.transition = SNAP_TRANSITION
+    track.style.transform = `translate3d(${-index * 100}%, 0, 0)`
+  }, [index])
 
   const goNext = useCallback(() => {
     if (index < finalIndex) {
@@ -191,28 +212,27 @@ export function ChordCardsReader({
       startX: e.clientX,
       startY: e.clientY,
       startTime: performance.now(),
-      moved: false,
     }
     e.currentTarget.setPointerCapture(e.pointerId)
-    setDragging(true)
-    setDragX(0)
+    if (trackRef.current) {
+      trackRef.current.style.transition = 'none'
+    }
   }
 
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const g = gestureRef.current
-    if (!g || g.pointerId !== e.pointerId) return
+    const track = trackRef.current
+    if (!g || g.pointerId !== e.pointerId || !track) return
     const rawDx = e.clientX - g.startX
-    if (Math.abs(rawDx) > 6) g.moved = true
+    let offset = rawDx
 
     if (index === 0 && rawDx > 0) {
-      setDragX(rawDx * 0.22)
-      return
+      offset = rawDx * 0.22
+    } else if (index === finalIndex && rawDx < 0 && !canSwipePastEnd) {
+      offset = rawDx * 0.22
     }
-    if (index === finalIndex && rawDx < 0 && !canSwipePastEnd) {
-      setDragX(rawDx * 0.22)
-      return
-    }
-    setDragX(rawDx)
+
+    track.style.transform = `translate3d(calc(${-index * 100}% + ${offset}px), 0, 0)`
   }
 
   const finishGesture = (e: ReactPointerEvent<HTMLDivElement>, cancelled = false) => {
@@ -222,32 +242,65 @@ export function ChordCardsReader({
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
-    setDragging(false)
+
+    const track = trackRef.current
+    const rawDx = e.clientX - g.startX
+    const rawDy = e.clientY - g.startY
+    const dt = Math.max(1, performance.now() - g.startTime)
+    const width = containerRef.current?.clientWidth || window.innerWidth || 360
 
     if (cancelled) {
-      setDragX(0)
+      if (track) {
+        track.style.transition = SNAP_TRANSITION
+        track.style.transform = `translate3d(${-index * 100}%, 0, 0)`
+      }
       return
     }
 
-    const rawDx = e.clientX - g.startX
-    const dt = Math.max(1, performance.now() - g.startTime)
+    // Toque/clique limpo nas bordas do card (22% esquerda volta, 22% direita avança; meio não passa)
+    const isTap = Math.abs(rawDx) < 10 && Math.abs(rawDy) < 10 && dt < 350
+    if (isTap) {
+      if (track) {
+        track.style.transition = SNAP_TRANSITION
+        track.style.transform = `translate3d(${-index * 100}%, 0, 0)`
+      }
+      const rect = containerRef.current?.getBoundingClientRect()
+      if (rect) {
+        const cardWidth = Math.min(rect.width, (rect.height * 9) / 16)
+        const cardLeft = rect.left + (rect.width - cardWidth) / 2
+        const cardRight = cardLeft + cardWidth
+        const edgePx = cardWidth * EDGE_TAP_RATIO
+        if (e.clientX >= cardRight - edgePx) {
+          goNext()
+        } else if (e.clientX <= cardLeft + edgePx) {
+          goPrev()
+        }
+      }
+      return
+    }
+
     const velocity = rawDx / dt
-    const width = containerRef.current?.clientWidth || window.innerWidth || 360
-    const threshold = Math.min(110, width * 0.18)
+    const threshold = Math.min(72, width * 0.14)
+    let nextIndex = index
 
-    setDragX(0)
-
-    if (rawDx < -threshold || velocity < -0.35) {
+    if (rawDx < -threshold || velocity < -0.25) {
       if (index < finalIndex) {
-        setIndex(index + 1)
+        nextIndex = index + 1
       } else if (canSwipePastEnd) {
         onOpenNextCards()
+        return
       }
-    } else if (rawDx > threshold || velocity > 0.35) {
+    } else if (rawDx > threshold || velocity > 0.25) {
       if (index > 0) {
-        setIndex(index - 1)
+        nextIndex = index - 1
       }
     }
+
+    if (track) {
+      track.style.transition = SNAP_TRANSITION
+      track.style.transform = `translate3d(${-nextIndex * 100}%, 0, 0)`
+    }
+    if (nextIndex !== index) setIndex(nextIndex)
   }
 
   const visibleSlots = useMemo(() => {
@@ -277,7 +330,7 @@ export function ChordCardsReader({
       onPointerUp={(e) => finishGesture(e, false)}
       onPointerCancel={(e) => finishGesture(e, true)}
     >
-      {/* Controles discretos no topo (sobre o fundo branco, sem cobrir a cifra) */}
+      {/* Controles discretos no topo (sem cobrir a cifra) */}
       <div
         data-no-swipe="true"
         className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-3 pt-2.5"
@@ -286,7 +339,7 @@ export function ChordCardsReader({
           <ReaderModeToggle
             mode="cards"
             compact
-            tone="light"
+            tone="dark"
             onChange={(nextMode) => {
               if (nextMode === 'standard') onSwitchToStandard()
             }}
@@ -297,28 +350,52 @@ export function ChordCardsReader({
           onClick={onExit}
           aria-label="Sair do leitor de cards"
           title="Sair"
-          className="pointer-events-auto flex size-9 items-center justify-center rounded-full border border-black/15 bg-black/[0.04] text-neutral-700 backdrop-blur-sm transition-colors hover:bg-black/10 hover:text-black"
+          className="pointer-events-auto flex size-9 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white/80 backdrop-blur-sm transition-colors hover:bg-black/75 hover:text-white"
         >
           <X className="size-4" aria-hidden="true" />
         </button>
       </div>
 
-      {/* Trilha deslizante acompanhando o dedo */}
+      {/* Indicação visual discreta nas bordas de toque (20% esquerda volta, 20% direita avança) */}
+      {canGoPrev && (
+        <div
+          aria-hidden="true"
+          data-edge-indicator="prev"
+          className="pointer-events-none absolute inset-y-0 left-0 z-10 flex w-[18%] max-w-20 items-center justify-start pl-1.5"
+        >
+          <span className="flex h-12 w-5 items-center justify-center rounded-full bg-white/[0.06] text-white/30">
+            <ChevronLeft className="size-4" />
+          </span>
+        </div>
+      )}
+      {canGoNext && (
+        <div
+          aria-hidden="true"
+          data-edge-indicator="next"
+          className="pointer-events-none absolute inset-y-0 right-0 z-10 flex w-[18%] max-w-20 items-center justify-end pr-1.5"
+        >
+          <span className="flex h-12 w-5 items-center justify-center rounded-full bg-[#d4f04a]/[0.08] text-[#d4f04a]/40">
+            <ChevronRight className="size-4" />
+          </span>
+        </div>
+      )}
+
+      {/* Trilha deslizante direta no DOM (acompanha o dedo sem atraso) */}
       <div
-        className="relative h-full w-full"
+        ref={trackRef}
+        className="relative h-full w-full will-change-transform"
         style={{
-          transform: `translate3d(${dragX}px, 0, 0)`,
-          transition: dragging ? 'none' : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)',
+          transform: `translate3d(${-index * 100}%, 0, 0)`,
+          transition: SNAP_TRANSITION,
         }}
       >
         {visibleSlots.map((slot) => {
-          const offsetPercent = (slot - index) * 100
           const isFinal = slot === finalIndex
           return (
             <div
               key={slot}
               className="absolute inset-0 flex items-center justify-center"
-              style={{ transform: `translate3d(${offsetPercent}%, 0, 0)` }}
+              style={{ transform: `translate3d(${slot * 100}%, 0, 0)` }}
               aria-hidden={slot !== index}
             >
               {isFinal ? (
@@ -368,7 +445,7 @@ function FinalCardSlide({
   return (
     <div
       data-cards-final-slide
-      className="flex flex-col items-center justify-center px-6 text-center text-[#111111]"
+      className="flex flex-col items-center justify-center px-6 text-center text-[#f5f5f0]"
       style={{ ...style, backgroundColor: CARD_BG, containerType: 'size' }}
     >
       {nextSong ? (
@@ -377,6 +454,7 @@ function FinalCardSlide({
             role="button"
             tabIndex={0}
             data-next-song-action
+            data-no-swipe="true"
             onClick={onOpenNextCards}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
@@ -384,79 +462,79 @@ function FinalCardSlide({
                 onOpenNextCards()
               }
             }}
-            className="flex w-full cursor-pointer flex-col items-center gap-[5cqw] rounded-[4cqw] border-2 border-[#111111] bg-white px-[6cqw] py-[10cqw] transition-colors hover:bg-neutral-50"
+            className="flex w-full cursor-pointer flex-col items-center gap-[5cqw] rounded-[4.5cqw] border-2 border-[#d4f04a]/45 bg-[#d4f04a]/[0.07] px-[6cqw] py-[10cqw] transition-colors hover:bg-[#d4f04a]/[0.12]"
           >
             <span
-              className="bg-[#111111] px-[3cqw] py-[1cqw] font-bold tracking-[0.12em] text-white uppercase"
-              style={{ fontSize: '3.2cqw' }}
+              className="rounded-[1.6cqw] bg-[#d4f04a] px-[3.2cqw] py-[1cqw] font-extrabold tracking-[0.12em] text-[#0b0d11] uppercase"
+              style={{ fontSize: '3.4cqw' }}
             >
               Próxima música
             </span>
             <div
-              className="flex items-center justify-center rounded-full bg-[#111111] text-white"
-              style={{ width: '20cqw', height: '20cqw' }}
+              className="flex items-center justify-center rounded-full border border-[#d4f04a]/50 bg-[#d4f04a]/15 text-[#d4f04a]"
+              style={{ width: '21cqw', height: '21cqw' }}
             >
-              <ArrowRight style={{ width: '10cqw', height: '10cqw' }} aria-hidden="true" />
+              <ArrowRight style={{ width: '10.5cqw', height: '10.5cqw' }} aria-hidden="true" />
             </div>
             <h2
-              className="font-extrabold tracking-tight text-[#111111]"
-              style={{ fontSize: '7cqw', lineHeight: 1.15 }}
+              className="font-extrabold tracking-tight text-white"
+              style={{ fontSize: '7.4cqw', lineHeight: 1.12 }}
             >
               {nextSong.title}
             </h2>
             {nextSong.key && (
               <span
-                className="border-2 border-[#111111] bg-white px-[4.5cqw] py-[1.4cqw] font-mono font-bold text-[#111111]"
-                style={{ fontSize: '5.2cqw' }}
+                className="rounded-[2.2cqw] border border-[#d4f04a]/50 bg-[#d4f04a]/15 px-[4.8cqw] py-[1.4cqw] font-mono font-extrabold text-[#d4f04a]"
+                style={{ fontSize: '5.6cqw' }}
               >
                 Tom {nextSong.key}
               </span>
             )}
             {nextSong.singerName && (
-              <p className="text-[#52525b]" style={{ fontSize: '3.4cqw' }}>
+              <p className="text-white/70" style={{ fontSize: '3.8cqw' }}>
                 Lead: {nextSong.singerName}
               </p>
             )}
-            <p className="mt-[2cqw] text-[#52525b]" style={{ fontSize: '3.2cqw' }}>
+            <p className="mt-[2cqw] text-white/60" style={{ fontSize: '3.4cqw' }}>
               Arraste para a esquerda ou toque para abrir
             </p>
           </div>
         ) : (
-          <div className="flex w-full flex-col items-center gap-[4.5cqw] rounded-[4cqw] border-2 border-[#d4d4d8] bg-white px-[6cqw] py-[9cqw]">
+          <div className="flex w-full flex-col items-center gap-[4.5cqw] rounded-[4.5cqw] border border-white/20 bg-white/[0.04] px-[6cqw] py-[9cqw]">
             <span
-              className="bg-[#52525b] px-[3cqw] py-[1cqw] font-bold tracking-[0.12em] text-white uppercase"
-              style={{ fontSize: '3.2cqw' }}
+              className="rounded-[1.6cqw] bg-white/15 px-[3.2cqw] py-[1cqw] font-bold tracking-[0.12em] text-white/80 uppercase"
+              style={{ fontSize: '3.4cqw' }}
             >
               Próxima música
             </span>
             <div
-              className="flex items-center justify-center rounded-full border-2 border-[#71717a] text-[#52525b]"
+              className="flex items-center justify-center rounded-full border border-white/25 bg-white/5 text-white/80"
               style={{ width: '18cqw', height: '18cqw' }}
             >
               <ArrowRight style={{ width: '9cqw', height: '9cqw' }} aria-hidden="true" />
             </div>
             <h2
-              className="font-extrabold tracking-tight text-[#111111]"
-              style={{ fontSize: '6.6cqw', lineHeight: 1.15 }}
+              className="font-extrabold tracking-tight text-white"
+              style={{ fontSize: '6.8cqw', lineHeight: 1.15 }}
             >
               {nextSong.title}
             </h2>
             {nextSong.key && (
               <span
-                className="border border-[#111111] px-[4cqw] py-[1.2cqw] font-mono font-bold text-[#111111]"
-                style={{ fontSize: '4.8cqw' }}
+                className="rounded-[2.2cqw] border border-[#d4f04a]/40 bg-[#d4f04a]/12 px-[4cqw] py-[1.2cqw] font-mono font-bold text-[#d4f04a]"
+                style={{ fontSize: '5cqw' }}
               >
                 Tom {nextSong.key}
               </span>
             )}
-            <p className="text-[#52525b]" style={{ fontSize: '3.5cqw', lineHeight: 1.35 }}>
+            <p className="text-white/70" style={{ fontSize: '3.7cqw', lineHeight: 1.35 }}>
               Esta música ainda não tem cards cadastrados.
             </p>
             <Button
               type="button"
               data-no-swipe="true"
               onClick={onOpenNextStandard}
-              className="mt-[2cqw] min-h-11 bg-[#111111] px-5 text-white hover:bg-neutral-800"
+              className="mt-[2cqw] min-h-11 px-5"
             >
               <FileText className="size-4" aria-hidden="true" />
               Abrir no formato Padrão
@@ -464,28 +542,29 @@ function FinalCardSlide({
           </div>
         )
       ) : (
-        <div className="flex w-full flex-col items-center gap-[5cqw] rounded-[4cqw] border-2 border-[#111111] bg-white px-[6cqw] py-[10cqw]">
+        <div className="flex w-full flex-col items-center gap-[5cqw] rounded-[4.5cqw] border border-white/20 bg-white/[0.04] px-[6cqw] py-[10cqw]">
           <CheckCircle2
-            className="text-[#111111]"
+            className="text-[#d4f04a]"
             style={{ width: '16cqw', height: '16cqw' }}
             aria-hidden="true"
           />
           <h2
-            className="font-extrabold tracking-tight text-[#111111]"
-            style={{ fontSize: '6.8cqw', lineHeight: 1.15 }}
+            className="font-extrabold tracking-tight text-white"
+            style={{ fontSize: '7cqw', lineHeight: 1.15 }}
           >
             {inSetlist ? 'Fim do setlist' : 'Fim da música'}
           </h2>
-          <p className="text-[#52525b]" style={{ fontSize: '3.5cqw', lineHeight: 1.35 }}>
+          <p className="text-white/65" style={{ fontSize: '3.7cqw', lineHeight: 1.35 }}>
             {inSetlist
               ? 'Você chegou ao último card da última música do culto.'
               : 'Você chegou ao último card desta música.'}
           </p>
           <Button
             type="button"
+            variant="outline"
             data-no-swipe="true"
             onClick={onBackToList}
-            className="mt-[2cqw] min-h-11 bg-[#111111] px-5 text-white hover:bg-neutral-800"
+            className="mt-[2cqw] min-h-11 px-5"
           >
             <ListMusic className="size-4" aria-hidden="true" />
             {inSetlist ? 'Voltar para o setlist' : 'Voltar para as músicas'}

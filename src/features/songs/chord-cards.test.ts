@@ -230,4 +230,51 @@ describe('chord-cards (schemaVersion 1)', () => {
     expect(hasChordCards({})).toBe(false)
     expect(hasChordCards(EXEMPLO_ISAIAS_9)).toBe(true)
   })
+
+  it('aceita lyricCue e repeat por seção mantendo compatibilidade com JSON v1 sem eles', () => {
+    const withV2 = parseChordCardsData({
+      schemaVersion: 1,
+      song: { title: 'Preciosa Graça', originalKey: 'G', timeSignature: '4/4', bpm: 72 },
+      cards: [
+        {
+          section: 'REFRÃO',
+          repeat: '2x',
+          lyricCue: 'Preciosa graça de Jesus...',
+          dynamics: 'BANDA FORTE',
+          rows: [
+            {
+              bars: [
+                { chords: [{ chord: 'G', beats: 4 }], lyric: 'Preciosa graça' },
+                {
+                  chords: [
+                    { chord: 'D/F#', beats: 2, lyric: 'de' },
+                    { chord: 'Em7', beats: 2, lyric: 'Jesus' },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    expect(withV2.ok).toBe(true)
+    if (!withV2.ok) return
+    expect(withV2.data.cards[0]!.repeat).toBe('2x')
+    expect(withV2.data.cards[0]!.lyricCue).toBe('Preciosa graça de Jesus...')
+
+    const transposed = transposeChordCardsDeck(withV2.data, semitonesForDeck('G', 'A'), 'auto')
+    expect(transposed.deck.cards[0]!.repeat).toBe('2x')
+    expect(transposed.deck.cards[0]!.lyricCue).toBe('Preciosa graça de Jesus...')
+    expect(transposed.deck.cards[0]!.rows[0]!.bars[0]!.lyric).toBe('Preciosa graça')
+    expect(transposed.deck.cards[0]!.rows[0]!.bars[1]!.chords[0]).toEqual({
+      chord: 'E/G#',
+      beats: 2,
+      lyric: 'de',
+    })
+    expect(transposed.deck.cards[0]!.rows[0]!.bars[1]!.chords[1]).toEqual({
+      chord: 'F#m7',
+      beats: 2,
+      lyric: 'Jesus',
+    })
+  })
 })

@@ -251,7 +251,7 @@ export function SongCardsEditor({ song, onSaved }: { song: SongMeta; onSaved?: (
             {preview.deck.cards.map((card, i) => (
               <div
                 key={i}
-                className="w-48 shrink-0 overflow-hidden rounded-xl border border-black/15 bg-white shadow-md"
+                className="w-48 shrink-0 overflow-hidden rounded-xl border border-white/15 bg-[#0b0d11] shadow-md"
               >
                 <ChordCardCanvas
                   card={card}

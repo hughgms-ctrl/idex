@@ -9,7 +9,7 @@ import {
 import { cn } from '@/lib/utils'
 
 /** Cor de fundo única do card e das eventuais faixas laterais/superiores na tela cheia. */
-export const CARD_BG = '#ffffff'
+export const CARD_BG = '#0b0d11'
 
 const INSTRUMENT_LABELS: Record<string, string> = {
   guitarra: 'GUITARRA',
@@ -43,11 +43,12 @@ function formatSectionBpm(bpm: number | string): { text: string; locked: boolean
 }
 
 /**
- * Desenha um card de cifra na proporção 9:16 (referência 1080×1920) no padrão
- * visual PraiseCharts (fundo branco, texto preto, grade de 2 compassos por linha,
- * barras inclinadas `/` por tempo e caixinhas de instrumentos), escalando
- * proporcionalmente via `container-type: size` e auto-ajuste de escala para
- * garantir que nada quebre, corte ou role dentro do card.
+ * Desenha um card de cifra v2 na proporção 9:16 (referência 1080×1920):
+ * - Fundo escuro (#0b0d11) com destaque verde-limão (#d4f04a) em acordes e seção;
+ * - Textos superiores grandes e legíveis de longe no pedestal;
+ * - Trecho da letra (`lyricCue`) em destaque no começo da seção + selo grande de repetição (`repeat`);
+ * - Grade de 2 compassos por linha aproveitando toda a altura útil, com barras `/` por tempo;
+ * - Sem quebra de linha e com auto-ajuste proporcional de escala para nunca cortar ou rolar.
  */
 export function ChordCardCanvas({
   card,
@@ -80,25 +81,36 @@ export function ChordCardCanvas({
       card.instruments.leaving.length > 0),
   )
 
-  const density = isFirst
-    ? rowCount <= 3
-      ? 0.94
-      : rowCount <= 4
-        ? 0.82
-        : 0.72
-    : rowCount <= 4
-      ? 1
-      : rowCount <= 5
-        ? 0.88
-        : rowCount <= 6
-          ? 0.78
-          : 0.66
+  const hasBarLyrics = card.rows.some((r) =>
+    r.bars.some((b) => Boolean(b.lyric) || b.chords.some((c) => Boolean(c.lyric))),
+  )
+
+  // Aproveita o máximo de espaço quando há 1..4 linhas; ajusta em cards com letra por compasso ou 1º card para nunca cortar.
+  const baseDensity = isFirst
+    ? rowCount <= 2
+      ? 1.06
+      : rowCount <= 3
+        ? 0.96
+        : rowCount <= 4
+          ? 0.84
+          : 0.72
+    : rowCount <= 2
+      ? 1.12
+      : rowCount <= 3
+        ? 1.04
+        : rowCount <= 4
+          ? 0.94
+          : rowCount <= 5
+            ? 0.84
+            : 0.74
+  const density =
+    hasBarLyrics && rowCount >= 4 ? Number((baseDensity * 0.88).toFixed(2)) : baseDensity
 
   const bodySlotRef = useRef<HTMLDivElement>(null)
   const bodyContentRef = useRef<HTMLDivElement>(null)
   const [fitScale, setFitScale] = useState(1)
 
-  // Se algum card denso passar da altura disponível, reduz proporcionalmente o bloco inteiro (nunca corta nem rola).
+  // Se algum card muito denso passar da altura disponível, reduz proporcionalmente o bloco inteiro (nunca corta nem rola).
   useLayoutEffect(() => {
     const slot = bodySlotRef.current
     const content = bodyContentRef.current
@@ -136,7 +148,7 @@ export function ChordCardCanvas({
   return (
     <div
       data-chord-card={cardIndex}
-      className={cn('relative flex flex-col overflow-hidden text-[#111111] select-none', className)}
+      className={cn('relative flex flex-col overflow-hidden text-[#f5f5f0] select-none', className)}
       style={
         {
           backgroundColor: CARD_BG,
@@ -149,114 +161,156 @@ export function ChordCardCanvas({
       <div
         className="flex h-full w-full flex-col justify-between"
         style={{
-          paddingLeft: '5.2cqw',
-          paddingRight: '5.2cqw',
-          paddingTop: topSafeSpace ? '11cqw' : '4.8cqw',
-          paddingBottom: '4cqw',
+          paddingLeft: '4.6cqw',
+          paddingRight: '4.6cqw',
+          paddingTop: topSafeSpace ? '11.2cqw' : '4.4cqw',
+          paddingBottom: '3.6cqw',
         }}
       >
-        <div ref={bodySlotRef} className="relative min-h-0 flex-1 overflow-hidden">
+        <div ref={bodySlotRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           <div
             ref={bodyContentRef}
-            className="flex w-full flex-col"
+            className="flex min-h-full w-full flex-col"
             style={{
-              gap: '2.5cqw',
+              gap: '2.8cqw',
               transform: fitScale < 0.995 ? `scale(${fitScale})` : undefined,
               transformOrigin: 'top left',
               width: fitScale < 0.995 ? `${100 / fitScale}%` : '100%',
             }}
           >
-            {/* Cabeçalho completo no 1º card; cabeçalho enxuto nos demais mantendo o tom visível */}
+            {/* Cabeçalho da música: grande, limpo e com tom atual destacado em verde */}
             {isFirst ? (
-              <header className="flex flex-col" style={{ gap: '1.5cqw' }}>
-                <div className="flex items-baseline justify-between gap-[2cqw]">
-                  <h1
-                    className="truncate font-extrabold tracking-tight text-[#111111]"
-                    style={{ fontSize: '8.2cqw', lineHeight: 1.05 }}
-                  >
-                    {songMeta.title || songTitle}
-                  </h1>
-                </div>
-                {songMeta.artist && (
-                  <p
-                    className="truncate text-[#52525b]"
-                    style={{ fontSize: '3.2cqw', lineHeight: 1.2 }}
-                  >
-                    {songMeta.artist}
-                  </p>
-                )}
-                <div
-                  className="w-full bg-[#111111]"
-                  style={{ height: '0.55cqw', marginTop: '0.3cqw' }}
-                />
-                <div
-                  className="flex flex-col text-[#18181b]"
-                  style={{ fontSize: '3.6cqw', lineHeight: 1.35, gap: '0.4cqw' }}
-                >
-                  <p data-card-key={currentKey} className="whitespace-nowrap">
-                    Tom: <strong className="font-bold text-[#111111]">{currentKey}</strong>
-                    {currentKey !== songMeta.originalKey && (
-                      <span className="text-[#52525b]"> (original {songMeta.originalKey})</span>
+              <header
+                className="flex flex-col border-b border-white/15 pb-[2.4cqw]"
+                style={{ gap: '1.4cqw' }}
+              >
+                <div className="flex items-start justify-between gap-[2.5cqw]">
+                  <div className="min-w-0 flex-1">
+                    <h1
+                      className="truncate font-extrabold tracking-tight text-[#f5f5f0]"
+                      style={{ fontSize: '7.4cqw', lineHeight: 1.08 }}
+                    >
+                      {songMeta.title || songTitle}
+                    </h1>
+                    {songMeta.artist && (
+                      <p
+                        className="mt-[0.6cqw] truncate text-[#a1a1aa]"
+                        style={{ fontSize: '3.8cqw', lineHeight: 1.2 }}
+                      >
+                        {songMeta.artist}
+                      </p>
                     )}
-                    {' · '}Compasso:{' '}
-                    <strong className="font-bold text-[#111111]">{songMeta.timeSignature}</strong>
-                  </p>
+                  </div>
+                  <div
+                    data-card-key={currentKey}
+                    className="flex shrink-0 flex-col items-center rounded-[2.4cqw] border border-[#d4f04a]/50 bg-[#d4f04a]/15 px-[3.2cqw] py-[1.2cqw]"
+                  >
+                    <span
+                      className="font-bold tracking-[0.12em] text-[#d4f04a]/85 uppercase"
+                      style={{ fontSize: '2.4cqw', lineHeight: 1.05 }}
+                    >
+                      TOM
+                    </span>
+                    <span
+                      className="font-mono font-extrabold text-[#d4f04a]"
+                      style={{ fontSize: '6.4cqw', lineHeight: 1.05 }}
+                    >
+                      {currentKey}
+                    </span>
+                  </div>
+                </div>
+
+                <div
+                  className="flex flex-wrap items-center gap-x-[2.4cqw] gap-y-[0.5cqw] text-[#d4d4d8]"
+                  style={{ fontSize: '3.8cqw', lineHeight: 1.25 }}
+                >
+                  {currentKey !== songMeta.originalKey && (
+                    <span className="whitespace-nowrap text-[#a1a1aa]">
+                      Original{' '}
+                      <strong className="font-semibold text-[#f5f5f0]">
+                        {songMeta.originalKey}
+                      </strong>
+                    </span>
+                  )}
+                  <span className="whitespace-nowrap">
+                    Compasso{' '}
+                    <strong className="font-bold text-[#f5f5f0]">{songMeta.timeSignature}</strong>
+                  </span>
                   {bpmHeader && (
-                    <p className="truncate">
-                      Click: <strong className="font-bold text-[#111111]">{bpmHeader.main}</strong>
-                      {bpmHeader.note && (
-                        <span className="text-[#52525b]"> ({bpmHeader.note})</span>
-                      )}
-                    </p>
+                    <span className="truncate">
+                      Click <strong className="font-bold text-[#f5f5f0]">{bpmHeader.main}</strong>
+                    </span>
                   )}
                 </div>
-                <div className="w-full bg-[#d4d4d8]" style={{ height: '0.22cqw' }} />
               </header>
             ) : (
-              <header
-                className="flex flex-nowrap items-center justify-between gap-[2cqw] border-b border-[#e4e4e7] pb-[1.5cqw] text-[#52525b]"
-                style={{ fontSize: '3.1cqw', lineHeight: 1.2 }}
-              >
-                <span className="truncate font-medium">{songMeta.title || songTitle}</span>
-                <span data-card-key={currentKey} className="shrink-0 font-mono whitespace-nowrap">
-                  Tom <strong className="font-bold text-[#111111]">{currentKey}</strong>
-                  {' · '}
-                  {songMeta.timeSignature}
+              <header className="flex flex-nowrap items-center justify-between gap-[2.4cqw] border-b border-white/15 pb-[2cqw]">
+                <span
+                  className="truncate font-semibold text-[#e4e4e7]"
+                  style={{ fontSize: '4.4cqw', lineHeight: 1.15 }}
+                >
+                  {songMeta.title || songTitle}
+                </span>
+                <span
+                  data-card-key={currentKey}
+                  className="shrink-0 rounded-[1.8cqw] border border-[#d4f04a]/45 bg-[#d4f04a]/12 px-[2.6cqw] py-[0.8cqw] font-mono font-bold whitespace-nowrap text-[#d4f04a]"
+                  style={{ fontSize: '4.4cqw', lineHeight: 1.1 }}
+                >
+                  TOM {currentKey}
                 </span>
               </header>
             )}
 
-            {/* Bloco da seção: etiqueta preta + caixa BPM juntos na mesma linha sem quebrar */}
+            {/* Barra da seção: etiqueta verde grande + selo de repetição + BPM (sem quebrar) */}
             <div className="flex flex-nowrap items-center" style={{ gap: '2cqw' }}>
               <span
                 data-card-section
-                className="shrink-0 bg-[#111111] font-extrabold tracking-[0.04em] whitespace-nowrap text-white uppercase"
+                className="shrink-0 rounded-[1.8cqw] bg-[#d4f04a] font-extrabold tracking-[0.04em] whitespace-nowrap text-[#0b0d11] uppercase"
                 style={{
-                  fontSize: '4.6cqw',
-                  lineHeight: 1.1,
-                  paddingLeft: '2.6cqw',
-                  paddingRight: '2.6cqw',
-                  paddingTop: '1.2cqw',
-                  paddingBottom: '1.2cqw',
+                  fontSize: '5.4cqw',
+                  lineHeight: 1.08,
+                  paddingLeft: '3cqw',
+                  paddingRight: '3cqw',
+                  paddingTop: '1.5cqw',
+                  paddingBottom: '1.5cqw',
                 }}
               >
                 {card.section}
               </span>
+
+              {card.repeat && (
+                <span
+                  data-card-repeat={card.repeat}
+                  className="shrink-0 rounded-[1.8cqw] border-[#d4f04a] bg-[#d4f04a]/18 font-extrabold tracking-[0.03em] whitespace-nowrap text-[#d4f04a] uppercase"
+                  style={{
+                    fontSize: '5cqw',
+                    lineHeight: 1.08,
+                    borderWidth: '0.45cqw',
+                    paddingLeft: '2.6cqw',
+                    paddingRight: '2.6cqw',
+                    paddingTop: '1.15cqw',
+                    paddingBottom: '1.15cqw',
+                  }}
+                >
+                  {card.repeat}
+                </span>
+              )}
+
               {sectionBpm && (
                 <span
                   className={cn(
-                    'inline-flex shrink-0 items-center font-bold whitespace-nowrap',
+                    'ml-auto inline-flex shrink-0 items-center rounded-[1.8cqw] font-bold whitespace-nowrap',
                     isBpmLocked
-                      ? 'bg-[#111111] text-white'
-                      : 'border border-[#111111] bg-white text-[#111111]',
+                      ? 'border border-white/30 bg-white/15 text-[#f5f5f0]'
+                      : 'border border-white/25 bg-white/[0.06] text-[#e4e4e7]',
                   )}
                   style={{
-                    fontSize: '4.1cqw',
-                    lineHeight: 1.1,
-                    paddingLeft: '2.2cqw',
-                    paddingRight: '2.2cqw',
-                    paddingTop: '1.05cqw',
-                    paddingBottom: '1.05cqw',
+                    fontSize: '4.4cqw',
+                    lineHeight: 1.08,
+                    paddingLeft: '2.4cqw',
+                    paddingRight: '2.4cqw',
+                    paddingTop: '1.2cqw',
+                    paddingBottom: '1.2cqw',
                     gap: '0.9cqw',
                   }}
                 >
@@ -266,7 +320,23 @@ export function ChordCardCanvas({
               )}
             </div>
 
-            {/* Caixinhas de instrumentos na mesma linha sem quebrar */}
+            {/* Dinâmica e deixa da guia: grandes e bem contrastadas */}
+            {(card.dynamics || card.cue) && (
+              <p
+                className="truncate whitespace-nowrap"
+                style={{ fontSize: '4.4cqw', lineHeight: 1.2 }}
+              >
+                {card.dynamics && (
+                  <strong className="font-bold tracking-wide text-[#f5f5f0] uppercase">
+                    {card.dynamics}
+                  </strong>
+                )}
+                {card.dynamics && card.cue ? '  ' : ''}
+                {card.cue && <span className="font-medium text-[#a1a1aa]">{card.cue}</span>}
+              </p>
+            )}
+
+            {/* Instrumentos da seção: grandes, na mesma linha sem quebrar */}
             {hasInstruments && (
               <div className="flex flex-nowrap items-center" style={{ gap: '2cqw' }}>
                 {instrumentItems.map((item) => (
@@ -279,43 +349,44 @@ export function ChordCardCanvas({
               </div>
             )}
 
-            {/* Dinâmica, cue e trecho de letra guia */}
-            {(card.dynamics || card.cue || card.lyricCue) && (
-              <div className="flex flex-col" style={{ gap: '0.6cqw' }}>
-                {(card.dynamics || card.cue) && (
-                  <p
-                    className="truncate whitespace-nowrap"
-                    style={{ fontSize: '3.6cqw', lineHeight: 1.25 }}
-                  >
-                    {card.dynamics && (
-                      <strong className="font-bold text-[#111111]">{card.dynamics}</strong>
-                    )}
-                    {card.dynamics && card.cue ? ' ' : ''}
-                    {card.cue && <span className="text-[#52525b]">{card.cue}</span>}
-                  </p>
-                )}
-                {card.lyricCue && (
-                  <p
-                    className="truncate text-[#27272a] italic"
-                    style={{ fontSize: '3.7cqw', lineHeight: 1.25 }}
-                  >
-                    “{card.lyricCue.replace(/^[“"]|[”"]$/g, '')}”
-                  </p>
-                )}
+            {/* Trecho da letra em destaque no começo da seção */}
+            {card.lyricCue && (
+              <div
+                data-card-lyric-cue
+                className="rounded-r-[2cqw] border-l-[#d4f04a] bg-white/[0.06]"
+                style={{
+                  borderLeftWidth: '1cqw',
+                  paddingLeft: '3.2cqw',
+                  paddingRight: '3cqw',
+                  paddingTop: '2cqw',
+                  paddingBottom: '2cqw',
+                }}
+              >
+                <p
+                  className="line-clamp-2 font-semibold text-[#f5f5f0] italic"
+                  style={{ fontSize: '4.4cqw', lineHeight: 1.2 }}
+                >
+                  “{card.lyricCue.replace(/^[“"]|[”"]$/g, '')}”
+                </p>
               </div>
             )}
 
-            {/* Grade de compassos: sempre 2 compassos por linha quando houver 2 (nunca vira 1) */}
-            <div
-              className="flex flex-col border-t border-l border-[#71717a]"
-              style={{ marginTop: '0.4cqw' }}
-            >
+            {/* Grade de compassos: ocupa todo o espaço restante da tela, sempre 2 compassos por linha */}
+            <div className="flex flex-1 flex-col overflow-hidden rounded-[2.4cqw] border border-white/20 bg-[#12151c]">
               {card.rows.map((row, ri) => {
                 const cols = Math.min(row.bars.length, 2)
+                const isLastRow = ri === card.rows.length - 1
                 return (
-                  <div key={ri} className={cn('grid', cols === 1 ? 'grid-cols-1' : 'grid-cols-2')}>
+                  <div
+                    key={ri}
+                    className={cn(
+                      'grid flex-1',
+                      cols === 1 ? 'grid-cols-1' : 'grid-cols-2',
+                      !isLastRow && 'border-b border-white/15',
+                    )}
+                  >
                     {row.bars.map((bar, bi) => (
-                      <BarCell key={bi} bar={bar} />
+                      <BarCell key={bi} bar={bar} hasRightBorder={cols > 1 && bi === 0} />
                     ))}
                   </div>
                 )
@@ -324,14 +395,14 @@ export function ChordCardCanvas({
 
             {/* Aviso de mudança em destaque no fim do bloco (ex.: ↗ click sobe: 65 → 68) */}
             {card.footerNote && (
-              <div className="pt-[1cqw]">
+              <div className="pt-[0.4cqw]">
                 <p
                   data-card-footer-note
-                  className="inline-block border-b-[#111111] font-bold whitespace-nowrap text-[#111111]"
+                  className="inline-block border-b-[#d4f04a] font-bold whitespace-nowrap text-[#d4f04a]"
                   style={{
-                    fontSize: '4cqw',
-                    lineHeight: 1.25,
-                    borderBottomWidth: '0.55cqw',
+                    fontSize: '4.5cqw',
+                    lineHeight: 1.2,
+                    borderBottomWidth: '0.5cqw',
                     paddingBottom: '0.7cqw',
                   }}
                 >
@@ -343,25 +414,25 @@ export function ChordCardCanvas({
         </div>
 
         {/* Indicador discreto de posição no rodapé */}
-        <footer className="flex items-center justify-between border-t border-[#e4e4e7] pt-[2cqw]">
-          <div className="flex items-center gap-[1.3cqw]" aria-hidden="true">
+        <footer className="flex items-center justify-between border-t border-white/10 pt-[2.2cqw]">
+          <div className="flex items-center gap-[1.5cqw]" aria-hidden="true">
             {totalCards <= 14 &&
               Array.from({ length: totalCards }, (_, i) => (
                 <span
                   key={i}
                   className="rounded-full transition-all"
                   style={{
-                    width: i === cardIndex ? '4.2cqw' : '1.5cqw',
-                    height: '1.5cqw',
-                    backgroundColor: i === cardIndex ? '#111111' : '#d4d4d8',
+                    width: i === cardIndex ? '4.8cqw' : '1.7cqw',
+                    height: '1.7cqw',
+                    backgroundColor: i === cardIndex ? '#d4f04a' : 'rgba(255,255,255,0.24)',
                   }}
                 />
               ))}
           </div>
           <span
             data-card-counter
-            className="font-mono font-medium text-[#52525b]"
-            style={{ fontSize: '3.1cqw', lineHeight: 1 }}
+            className="font-mono font-semibold text-white/65"
+            style={{ fontSize: '3.4cqw', lineHeight: 1 }}
           >
             {cardIndex + 1} de {totalCards}
           </span>
@@ -371,50 +442,49 @@ export function ChordCardCanvas({
   )
 }
 
-function BarCell({ bar }: { bar: ChordCardBar }) {
+function BarCell({ bar, hasRightBorder }: { bar: ChordCardBar; hasRightBorder: boolean }) {
   const maxChordLen = Math.max(...bar.chords.map((c) => c.chord.length))
   const chordSizeCqw =
     bar.chords.length > 1
       ? maxChordLen >= 6
-        ? 6.2
+        ? 6.4
         : maxChordLen >= 4
-          ? 7.2
-          : 8.2
+          ? 7.6
+          : 8.8
       : maxChordLen >= 7
-        ? 7.6
-        : 9.2
+        ? 8.4
+        : 10.4
 
   return (
     <div
-      className="flex flex-col justify-between border-r border-b border-[#71717a] bg-white"
+      className={cn('flex flex-col justify-center', hasRightBorder && 'border-r border-white/15')}
       style={{
-        paddingLeft: '2.6cqw',
-        paddingRight: '2.2cqw',
-        paddingTop: `calc(2.2cqw * var(--card-density))`,
+        paddingLeft: '3cqw',
+        paddingRight: '2.4cqw',
+        paddingTop: `calc(2.1cqw * var(--card-density))`,
         paddingBottom: `calc(1.9cqw * var(--card-density))`,
-        minHeight: `calc(21cqw * var(--card-density))`,
       }}
     >
-      <div className="flex w-full flex-nowrap items-start" style={{ gap: '1.8cqw' }}>
+      <div className="flex w-full flex-nowrap items-start" style={{ gap: '2cqw' }}>
         {bar.chords.map((slot, si) => (
           <div key={si} className="flex min-w-0 flex-col" style={{ flex: `${slot.beats} 1 0%` }}>
             <span
               data-card-chord={slot.chord}
-              className="font-extrabold tracking-tight whitespace-nowrap text-[#111111]"
+              className="font-mono font-extrabold tracking-tight whitespace-nowrap text-[#d4f04a]"
               style={{
                 fontSize: `calc(${chordSizeCqw}cqw * var(--card-density))`,
-                lineHeight: 1.08,
+                lineHeight: 1.06,
               }}
             >
               {slot.chord}
             </span>
             <div
-              className="flex flex-nowrap items-center font-normal whitespace-nowrap text-[#52525b]"
+              className="flex flex-nowrap items-center font-mono font-medium whitespace-nowrap text-white/55"
               style={{
                 fontSize: `calc(4.5cqw * var(--card-density))`,
-                lineHeight: 1.1,
-                gap: `calc(2cqw * var(--card-density))`,
-                marginTop: `calc(1.1cqw * var(--card-density))`,
+                lineHeight: 1.05,
+                gap: `calc(1.9cqw * var(--card-density))`,
+                marginTop: `calc(0.8cqw * var(--card-density))`,
               }}
               aria-label={`${slot.beats} ${slot.beats === 1 ? 'tempo' : 'tempos'}`}
             >
@@ -422,16 +492,29 @@ function BarCell({ bar }: { bar: ChordCardBar }) {
                 <span key={beatIdx}>/</span>
               ))}
             </div>
+            {slot.lyric && (
+              <p
+                data-bar-lyric
+                className="mt-[1.1cqw] line-clamp-2 font-medium text-[#f5f5f0]"
+                style={{
+                  fontSize: `calc(4cqw * var(--card-density))`,
+                  lineHeight: 1.18,
+                }}
+              >
+                {slot.lyric}
+              </p>
+            )}
           </div>
         ))}
       </div>
 
       {bar.lyric && (
         <p
-          className="mt-[1.1cqw] truncate text-[#52525b]"
+          data-bar-lyric
+          className="mt-[1.2cqw] line-clamp-2 font-medium text-[#f5f5f0]"
           style={{
-            fontSize: `calc(2.9cqw * var(--card-density))`,
-            lineHeight: 1.2,
+            fontSize: `calc(4.1cqw * var(--card-density))`,
+            lineHeight: 1.18,
           }}
         >
           {bar.lyric}
@@ -451,30 +534,30 @@ function InstrumentBadge({ id, state }: { id: string; state: 'entering' | 'playi
       data-instrument={id}
       data-instrument-state={state}
       className={cn(
-        'relative flex flex-col items-center justify-center rounded-[2cqw] border',
-        isEntering && 'border-[#2563eb] bg-[#e8f0fe] text-[#1d4ed8]',
-        state === 'playing' && 'border-[#d4d4d8] bg-white text-[#71717a]',
-        isLeaving && 'border-[#e5e7eb] bg-white text-[#dc2626]',
+        'relative flex flex-1 flex-col items-center justify-center rounded-[2.2cqw] border',
+        isEntering && 'border-[#d4f04a] bg-[#d4f04a]/15 text-[#d4f04a]',
+        state === 'playing' && 'border-white/15 bg-white/[0.04] text-white/55',
+        isLeaving && 'border-[#ff6b5a]/55 bg-[#ff6b5a]/10 text-[#ff6b5a]',
       )}
       style={{
-        width: '18.5cqw',
-        paddingTop: '1.6cqw',
-        paddingBottom: '1.3cqw',
-        paddingLeft: '1cqw',
-        paddingRight: '1cqw',
-        gap: '0.8cqw',
+        maxWidth: '21.5cqw',
+        paddingTop: '1.8cqw',
+        paddingBottom: '1.4cqw',
+        paddingLeft: '1.2cqw',
+        paddingRight: '1.2cqw',
+        gap: '0.9cqw',
       }}
     >
       {isEntering && (
         <span
           aria-hidden="true"
-          className="absolute flex items-center justify-center rounded-full bg-[#1d4ed8] font-bold text-white"
+          className="absolute flex items-center justify-center rounded-full bg-[#d4f04a] font-extrabold text-[#0b0d11]"
           style={{
-            top: '-1.4cqw',
-            right: '-1.4cqw',
-            width: '4.4cqw',
-            height: '4.4cqw',
-            fontSize: '3.2cqw',
+            top: '-1.5cqw',
+            right: '-1.5cqw',
+            width: '4.8cqw',
+            height: '4.8cqw',
+            fontSize: '3.5cqw',
             lineHeight: 1,
           }}
         >
@@ -483,23 +566,23 @@ function InstrumentBadge({ id, state }: { id: string; state: 'entering' | 'playi
       )}
       <div
         className="relative flex items-center justify-center"
-        style={{ width: '7.5cqw', height: '7.5cqw' }}
+        style={{ width: '8.2cqw', height: '8.2cqw' }}
       >
         <InstrumentIcon id={id} />
         {isLeaving && (
           <span
             aria-hidden="true"
-            className="absolute inset-x-0 top-1/2 -rotate-12 bg-[#dc2626]"
-            style={{ height: '0.55cqw' }}
+            className="absolute inset-x-0 top-1/2 -rotate-12 bg-[#ff6b5a]"
+            style={{ height: '0.6cqw' }}
           />
         )}
       </div>
       <span
         className={cn(
-          'max-w-full truncate font-bold tracking-[0.02em] uppercase',
+          'max-w-full truncate font-bold tracking-[0.03em] uppercase',
           isLeaving && 'line-through',
         )}
-        style={{ fontSize: '2.3cqw', lineHeight: 1.1 }}
+        style={{ fontSize: '2.7cqw', lineHeight: 1.1 }}
       >
         {label}
       </span>
@@ -520,7 +603,7 @@ function InstrumentIcon({ id }: { id: string }) {
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.8"
+        strokeWidth="1.9"
         className="size-full"
         aria-hidden="true"
       >
@@ -541,7 +624,7 @@ function InstrumentIcon({ id }: { id: string }) {
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.8"
+        strokeWidth="1.9"
         className="size-full"
         aria-hidden="true"
       >
@@ -558,7 +641,7 @@ function InstrumentIcon({ id }: { id: string }) {
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.8"
+        strokeWidth="1.9"
         className="size-full"
         aria-hidden="true"
       >
@@ -579,7 +662,7 @@ function InstrumentIcon({ id }: { id: string }) {
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.8"
+        strokeWidth="1.9"
         className="size-full"
         aria-hidden="true"
       >
@@ -597,7 +680,7 @@ function InstrumentIcon({ id }: { id: string }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.8"
+      strokeWidth="1.9"
       className="size-full"
       aria-hidden="true"
     >

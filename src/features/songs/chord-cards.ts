@@ -49,6 +49,7 @@ export type ChordCardInstruments = {
 export type ChordCardChordSlot = {
   chord: string
   beats: number
+  lyric?: string
 }
 
 export type ChordCardBar = {
@@ -68,6 +69,7 @@ export type ChordCard = {
   dynamics?: string
   cue?: string
   lyricCue?: string
+  repeat?: string
   instruments?: ChordCardInstruments
   rows: ChordCardRow[]
   footerNote?: string
@@ -138,6 +140,7 @@ const chordSlotSchema = z.object({
     .int('Tempos (beats) deve ser um número inteiro.')
     .min(1, 'Cada acorde precisa ter pelo menos 1 tempo.')
     .max(16, 'Máximo de 16 tempos por acorde.'),
+  lyric: z.string().trim().max(120).optional(),
 })
 
 const barSchema = z.object({
@@ -177,6 +180,7 @@ const cardSchema = z.object({
   dynamics: z.string().trim().max(80).optional(),
   cue: z.string().trim().max(100).optional(),
   lyricCue: z.string().trim().max(160).optional(),
+  repeat: z.string().trim().max(60).optional(),
   instruments: instrumentsSchema,
   rows: z
     .array(rowSchema)
@@ -372,6 +376,7 @@ export function sampleChordCardsJson(song: {
         bpm,
         dynamics: 'SUAVE',
         cue: '[intro]',
+        repeat: '1x',
         instruments: {
           entering: ['guitarra'],
           playing: [],
@@ -412,6 +417,7 @@ export function sampleChordCardsJson(song: {
         bpm,
         dynamics: 'BANDA SUAVE',
         cue: '[verso]',
+        repeat: '1x',
         instruments: {
           entering: ['teclas'],
           playing: ['guitarra'],
@@ -420,14 +426,14 @@ export function sampleChordCardsJson(song: {
         rows: [
           {
             bars: [
-              { chords: [{ chord: 'C', beats: 4 }] },
-              { chords: [{ chord: 'G/B', beats: 4 }] },
+              { chords: [{ chord: 'C', beats: 4 }], lyric: 'Primeira frase' },
+              { chords: [{ chord: 'G/B', beats: 4 }], lyric: 'do verso' },
             ],
           },
           {
             bars: [
-              { chords: [{ chord: 'Am7', beats: 4 }] },
-              { chords: [{ chord: 'F7M', beats: 4 }] },
+              { chords: [{ chord: 'Am7', beats: 4 }], lyric: 'Seguindo no' },
+              { chords: [{ chord: 'F7M', beats: 4 }], lyric: 'segundo compasso' },
             ],
           },
         ],
@@ -437,6 +443,7 @@ export function sampleChordCardsJson(song: {
         bpm: `${bpm} fixo`,
         dynamics: 'BANDA FORTE',
         cue: '[refrão]',
+        repeat: '2x',
         instruments: {
           entering: ['baixo', 'bateria'],
           playing: ['guitarra', 'teclas'],
@@ -445,14 +452,14 @@ export function sampleChordCardsJson(song: {
         rows: [
           {
             bars: [
-              { chords: [{ chord: 'Am', beats: 4 }] },
-              { chords: [{ chord: 'Em', beats: 4 }] },
+              { chords: [{ chord: 'Am', beats: 4 }], lyric: 'Canto principal' },
+              { chords: [{ chord: 'Em', beats: 4 }], lyric: 'do refrão' },
             ],
           },
           {
             bars: [
-              { chords: [{ chord: 'C/G', beats: 4 }] },
-              { chords: [{ chord: 'F9', beats: 4 }] },
+              { chords: [{ chord: 'C/G', beats: 4 }], lyric: 'Letra dentro' },
+              { chords: [{ chord: 'F9', beats: 4 }], lyric: 'de cada compasso' },
             ],
           },
         ],
