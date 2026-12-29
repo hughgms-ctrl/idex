@@ -340,53 +340,78 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
                   : 'Multitracks: tocar várias faixas juntas'}
               </Button>
             )}
-            <Button
-              variant="outline"
-              size="icon"
-              className="font-mono text-lg"
-              aria-label="Baixar meio tom"
-              onClick={() => changeKey(-1)}
-            >
-              −
-            </Button>
-            <div className="flex min-w-16 flex-col items-center">
-              <span className="text-muted-foreground text-[11px]">TOM</span>
-              <span className="text-primary font-mono text-xl font-semibold">
-                {currentKey ?? '—'}
-              </span>
-              {linked && <span className="text-muted-foreground text-[10px]">cifra e áudio</span>}
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="font-mono text-lg"
+                  aria-label="Baixar meio tom"
+                  onClick={() => changeKey(-1)}
+                >
+                  −
+                </Button>
+                <div className="flex min-w-14 flex-col items-center">
+                  <span className="text-muted-foreground text-[11px]">TOM</span>
+                  <span className="text-primary font-mono text-xl font-semibold">
+                    {currentKey ?? '—'}
+                  </span>
+                  {linked && (
+                    <span className="text-muted-foreground text-[10px] whitespace-nowrap">
+                      cifra e áudio
+                    </span>
+                  )}
+                </div>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="font-mono text-lg"
+                  aria-label="Subir meio tom"
+                  onClick={() => changeKey(1)}
+                >
+                  +
+                </Button>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-pressed={lyricsOnly}
+                  className={cn(lyricsOnly && 'border-primary text-primary')}
+                  onClick={() => setLyricsOnly((v) => !v)}
+                >
+                  Só letra
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-pressed={scrolling}
+                  className={cn(scrolling && 'border-primary text-primary')}
+                  onClick={() => setScrolling((v) => !v)}
+                >
+                  {scrolling ? <Pause aria-hidden="true" /> : <ArrowDown aria-hidden="true" />}
+                  Rolagem
+                </Button>
+              </div>
             </div>
-            <Button
-              variant="outline"
-              size="icon"
-              className="font-mono text-lg"
-              aria-label="Subir meio tom"
-              onClick={() => changeKey(1)}
-            >
-              +
-            </Button>
-            <div className="flex-1" />
-            <Button
-              variant="outline"
-              size="sm"
-              aria-pressed={lyricsOnly}
-              className={cn(lyricsOnly && 'border-primary text-primary')}
-              onClick={() => setLyricsOnly((v) => !v)}
-            >
-              Só letra
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              aria-pressed={scrolling}
-              className={cn(scrolling && 'border-primary text-primary')}
-              onClick={() => setScrolling((v) => !v)}
-            >
-              {scrolling ? <Pause aria-hidden="true" /> : <ArrowDown aria-hidden="true" />}
-              Rolagem
-            </Button>
+            {scrolling && (
+              <div className="text-muted-foreground flex w-full items-center justify-end gap-1 text-xs">
+                <span>Velocidade</span>
+                {SPEEDS.map((_, i) => (
+                  <Button
+                    key={i}
+                    variant={i === speedIdx ? 'secondary' : 'ghost'}
+                    size="sm"
+                    aria-label={`Velocidade ${i + 1}`}
+                    onClick={() => setSpeedIdx(i)}
+                  >
+                    {i + 1}
+                  </Button>
+                ))}
+              </div>
+            )}
             <div className="text-muted-foreground flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
-              <span className="flex items-center gap-1">
+              <span className="flex shrink-0 items-center gap-1 whitespace-nowrap">
                 Letra
                 <Button
                   variant="ghost"
@@ -404,16 +429,17 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
                 >
                   A+
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  title="Copia no formato da tela (com “Só letra”, só a letra)"
-                  onClick={() => void copySheet(s.chordpro, semitones, lyricsOnly, accidentals)}
-                >
-                  <Copy aria-hidden="true" />
-                  {lyricsOnly ? 'Copiar letra' : 'Copiar cifra'}
-                </Button>
               </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="shrink-0"
+                title="Copia no formato da tela (com “Só letra”, só a letra)"
+                onClick={() => void copySheet(s.chordpro, semitones, lyricsOnly, accidentals)}
+              >
+                <Copy aria-hidden="true" />
+                {lyricsOnly ? 'Copiar letra' : 'Copiar cifra'}
+              </Button>
               <NoteColorPicker />
               <AccidentalsPicker songId={s.id} />
               <span className="hidden items-center gap-1 md:flex">
@@ -432,22 +458,6 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
                   </Button>
                 ))}
               </span>
-              {scrolling && (
-                <span className="flex items-center gap-1">
-                  Velocidade
-                  {SPEEDS.map((_, i) => (
-                    <Button
-                      key={i}
-                      variant={i === speedIdx ? 'secondary' : 'ghost'}
-                      size="sm"
-                      aria-label={`Velocidade ${i + 1}`}
-                      onClick={() => setSpeedIdx(i)}
-                    >
-                      {i + 1}
-                    </Button>
-                  ))}
-                </span>
-              )}
               {semitones !== resetSemi && (
                 <Button
                   variant="ghost"
