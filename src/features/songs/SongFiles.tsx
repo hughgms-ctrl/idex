@@ -1,8 +1,16 @@
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Link } from 'react-router'
-import { FileText, Headphones, Image, Paperclip, Trash2, Upload } from 'lucide-react'
+import {
+  ChevronDown,
+  FileText,
+  Headphones,
+  Image,
+  Paperclip,
+  Trash2,
+  Upload,
+} from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -14,6 +22,7 @@ import {
   type StoredFile,
 } from '@/features/songs/song-files'
 import { errorMessage } from '@/lib/errors'
+import { cn } from '@/lib/utils'
 
 // Áudios de referência, PDFs e imagens da música. Todos ouvem; o líder envia.
 export function SongFiles({
@@ -30,6 +39,7 @@ export function SongFiles({
 }) {
   const queryClient = useQueryClient()
   const inputRef = useRef<HTMLInputElement>(null)
+  const [open, setOpen] = useState(false)
   const files = useSongFiles(songId)
   const invalidate = () => queryClient.invalidateQueries({ queryKey: songFileKeys.list(songId) })
 
@@ -40,6 +50,7 @@ export function SongFiles({
     },
     onSuccess: async (n) => {
       await invalidate()
+      setOpen(true)
       toast.success(n === 1 ? 'Arquivo enviado' : `${n} arquivos enviados`)
     },
     onError: async (err) => {
@@ -76,10 +87,27 @@ export function SongFiles({
 
       {(canEdit || list.length > 0) && (
         <div className="flex items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-[15px] font-semibold">
-            <Paperclip className="text-primary size-4" aria-hidden="true" /> Partituras e imagens
-          </h2>
-          {canEdit && (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+            className="hover:text-primary flex min-h-9 items-center gap-2 text-left text-[15px] font-semibold transition-colors"
+          >
+            <Paperclip className="text-primary size-4 shrink-0" aria-hidden="true" />
+            <span>
+              Partituras e imagens
+              {list.length > 0 && (
+                <span className="text-muted-foreground ml-1.5 text-xs font-normal">
+                  ({list.length})
+                </span>
+              )}
+            </span>
+            <ChevronDown
+              aria-hidden="true"
+              className={cn('text-muted-foreground size-4 transition-transform', open && 'rotate-180')}
+            />
+          </button>
+          {canEdit && open && (
             <>
               <input
                 ref={inputRef}
@@ -105,7 +133,7 @@ export function SongFiles({
           )}
         </div>
       )}
-      {list.length > 0 && (
+      {open && list.length > 0 && (
         <ul className="flex flex-col gap-2">
           {list.map((f) => (
             <li key={f.id} className="bg-card flex items-center gap-2 rounded-2xl border p-3">
