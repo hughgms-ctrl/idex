@@ -39,8 +39,10 @@ import { MultitrackBar } from '@/features/multitracks/MultitrackBar'
 import { mixerPath, openMixerWindow, opensInNewWindow } from '@/features/multitracks/open-mixer'
 import { useMultitrack } from '@/features/multitracks/useMultitrack'
 import { SongFiles } from '@/features/songs/SongFiles'
+import { SongSingerKeys } from '@/features/songs/SongSingerKeys'
 import { songLinks } from '@/features/songs/links'
 import { useSetlist, useSong } from '@/features/songs/queries'
+import { firstName } from '@/features/songs/singer-keys'
 import { semitonesBetween, transposeKey } from '@/lib/music'
 import { cn } from '@/lib/utils'
 
@@ -187,11 +189,15 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
       : transposedKey
   const items = setlist.data?.setlist_items ?? []
   const index = items.findIndex((i) => i.song_id === s.id)
+  const currentSetlistItem = index >= 0 ? items[index] : undefined
+  const currentSingerName =
+    currentSetlistItem?.ministry_members?.profiles?.full_name?.trim() || null
   const next = index >= 0 ? items[index + 1] : undefined
   const event = setlist.data ? { id: setlist.data.event_id } : null
 
   const subtitle = [
     index >= 0 && setlist.data ? `${index + 1}ª do setlist` : null,
+    currentSingerName ? `Lead: ${firstName(currentSingerName)}` : null,
     s.artist,
     s.bpm ? `${s.bpm} BPM` : null,
     s.time_signature,
@@ -518,6 +524,24 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
             todos.
           </p>
         )}
+        <SongSingerKeys
+          songId={s.id}
+          churchId={s.church_id}
+          ministryId={s.ministry_id}
+          originalKey={s.original_key}
+          currentKey={currentKey}
+          canEdit={canEditSong || can(s.ministry_id, 'setlists')}
+          onSelectKey={(nextKey, singerName) => {
+            if (!s.original_key) {
+              toast.info(`Tom de ${firstName(singerName)}: ${nextKey}`)
+              return
+            }
+            const wanted = semitonesBetween(s.original_key, nextKey)
+            if (linked) player.setSemitones(wanted - linked.audioSemi)
+            else setSemi(wanted)
+            toast.info(`Cifra no tom de ${firstName(singerName)} (${nextKey})`)
+          }}
+        />
         {next && event && (
           <Button asChild variant="outline" className="mt-6 w-full justify-between">
             <Link

@@ -2123,6 +2123,7 @@ export type Database = {
           notes: string | null
           position: number
           setlist_id: string
+          singer_member_id: string | null
           song_id: string
         }
         ComputedFields: never
@@ -2134,6 +2135,7 @@ export type Database = {
           notes?: string | null
           position: number
           setlist_id: string
+          singer_member_id?: string | null
           song_id: string
         }
         Update: {
@@ -2144,6 +2146,7 @@ export type Database = {
           notes?: string | null
           position?: number
           setlist_id?: string
+          singer_member_id?: string | null
           song_id?: string
         }
         Relationships: [
@@ -2152,6 +2155,13 @@ export type Database = {
             columns: ['setlist_id', 'church_id']
             isOneToOne: false
             referencedRelation: 'setlists'
+            referencedColumns: ['id', 'church_id']
+          },
+          {
+            foreignKeyName: 'setlist_items_singer_fkey'
+            columns: ['singer_member_id', 'church_id']
+            isOneToOne: false
+            referencedRelation: 'ministry_members'
             referencedColumns: ['id', 'church_id']
           },
           {
@@ -2305,6 +2315,49 @@ export type Database = {
           },
           {
             foreignKeyName: 'song_files_song_id_church_id_fkey'
+            columns: ['song_id', 'church_id']
+            isOneToOne: false
+            referencedRelation: 'songs'
+            referencedColumns: ['id', 'church_id']
+          },
+        ]
+      }
+      song_singer_keys: {
+        Row: {
+          church_id: string
+          id: string
+          key: string
+          ministry_member_id: string
+          song_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          church_id: string
+          id?: string
+          key: string
+          ministry_member_id: string
+          song_id: string
+          updated_at?: string
+        }
+        Update: {
+          church_id?: string
+          id?: string
+          key?: string
+          ministry_member_id?: string
+          song_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'song_singer_keys_ministry_member_id_church_id_fkey'
+            columns: ['ministry_member_id', 'church_id']
+            isOneToOne: false
+            referencedRelation: 'ministry_members'
+            referencedColumns: ['id', 'church_id']
+          },
+          {
+            foreignKeyName: 'song_singer_keys_song_id_church_id_fkey'
             columns: ['song_id', 'church_id']
             isOneToOne: false
             referencedRelation: 'songs'

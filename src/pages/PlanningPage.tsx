@@ -36,6 +36,7 @@ import { EventDialog } from '@/features/schedule/EventDialog'
 import { ContinueSeries } from '@/features/schedule/ContinueSeries'
 import { MissingRehearsals } from '@/features/schedule/MissingRehearsals'
 import { songKeys } from '@/features/songs/queries'
+import { firstName } from '@/features/songs/singer-keys'
 import { CategoryList, SlotsEditor } from '@/features/planning/CategoryRules'
 import { CategorizeSongsDialog } from '@/features/songs/CategorizeSongsDialog'
 import {
@@ -381,10 +382,16 @@ export function PlanningPage() {
                       : [],
                   )
                   const rows = [
-                    ...items.map((i) => ({ songId: i.song_id, key: i.key, suggestedRow: false })),
+                    ...items.map((i) => ({
+                      songId: i.song_id,
+                      key: i.key,
+                      singerMemberId: i.singer_member_id,
+                      suggestedRow: false,
+                    })),
                     ...extra.map((id) => ({
                       songId: id,
                       key: songById.get(id)?.original_key ?? null,
+                      singerMemberId: null as string | null,
                       suggestedRow: true,
                     })),
                   ]
@@ -405,6 +412,10 @@ export function PlanningPage() {
                       <ul className="flex flex-col gap-1">
                         {rows.map((r) => {
                           const f = flags.get(r.songId)
+                          const singerName =
+                            r.singerMemberId && r.singerMemberId !== minister?.ministry_member_id
+                              ? memberName.get(r.singerMemberId)
+                              : null
                           return (
                             <li
                               key={r.songId}
@@ -420,6 +431,11 @@ export function PlanningPage() {
                               <span className="min-w-0 flex-1 truncate">
                                 {songById.get(r.songId)?.title ?? 'Música'}
                               </span>
+                              {singerName && (
+                                <span className="text-foreground/80 shrink-0 text-[11px]">
+                                  {firstName(singerName)}
+                                </span>
+                              )}
                               {(songCategories[r.songId] ?? [])[0] && (
                                 <span className="text-muted-foreground max-w-[84px] shrink-0 truncate text-[11px]">
                                   {categoryName.get((songCategories[r.songId] ?? [])[0]!)}

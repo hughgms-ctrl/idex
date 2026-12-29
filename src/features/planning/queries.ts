@@ -8,7 +8,7 @@ export const planningKeys = {
 }
 
 const SERVICE_SELECT =
-  'id, title, starts_at, setlists(id, setlist_items(id, song_id, position, key)), schedule_assignments(ministry_member_id, ministry_role_id)'
+  'id, title, starts_at, setlists(id, setlist_items(id, song_id, position, key, singer_member_id)), schedule_assignments(ministry_member_id, ministry_role_id)'
 
 type ServiceRow = {
   id: string
@@ -23,7 +23,13 @@ export function setlistOf(row: { setlists: unknown }) {
   const s = Array.isArray(row.setlists) ? row.setlists[0] : row.setlists
   return (s ?? null) as {
     id: string
-    setlist_items: { id: string; song_id: string; position: number; key: string | null }[]
+    setlist_items: {
+      id: string
+      song_id: string
+      position: number
+      key: string | null
+      singer_member_id: string | null
+    }[]
   } | null
 }
 
