@@ -497,25 +497,30 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
         </div>
       )}
 
+      {!collapsed && (
+        <div className="px-5 pt-4">
+          <SongSingerKeys
+            songId={s.id}
+            churchId={s.church_id}
+            ministryId={s.ministry_id}
+            originalKey={s.original_key}
+            currentKey={currentKey}
+            canEdit={canEditSong || can(s.ministry_id, 'setlists')}
+            onSelectKey={(nextKey, singerName) => {
+              if (!s.original_key) {
+                toast.info(`Tom de ${firstName(singerName)}: ${nextKey}`)
+                return
+              }
+              const wanted = semitonesBetween(s.original_key, nextKey)
+              if (linked) player.setSemitones(wanted - linked.audioSemi)
+              else setSemi(wanted)
+              toast.info(`Cifra no tom de ${firstName(singerName)} (${nextKey})`)
+            }}
+          />
+        </div>
+      )}
+
       <article className="px-5 pt-4 pb-8">
-        <SongSingerKeys
-          songId={s.id}
-          churchId={s.church_id}
-          ministryId={s.ministry_id}
-          originalKey={s.original_key}
-          currentKey={currentKey}
-          canEdit={canEditSong || can(s.ministry_id, 'setlists')}
-          onSelectKey={(nextKey, singerName) => {
-            if (!s.original_key) {
-              toast.info(`Tom de ${firstName(singerName)}: ${nextKey}`)
-              return
-            }
-            const wanted = semitonesBetween(s.original_key, nextKey)
-            if (linked) player.setSemitones(wanted - linked.audioSemi)
-            else setSemi(wanted)
-            toast.info(`Cifra no tom de ${firstName(singerName)} (${nextKey})`)
-          }}
-        />
         <div
           {...(canEditSong ? doubleTap : {})}
           className={cn(canEditSong && 'touch-manipulation')}
