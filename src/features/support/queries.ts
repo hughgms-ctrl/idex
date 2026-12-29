@@ -84,7 +84,7 @@ export function useSupportEvent(eventId: string | undefined) {
         supabase
           .from('setlists')
           .select(
-            'id, notes, setlist_items(id, position, key, notes, songs(id, title, artist, original_key, bpm, time_signature, chordpro))',
+            'id, notes, setlist_items(id, position, key, notes, singer_member_id, ministry_members(profiles(full_name)), songs(id, title, artist, original_key, bpm, time_signature, chordpro))',
           )
           .eq('event_id', service.data.id)
           .maybeSingle(),

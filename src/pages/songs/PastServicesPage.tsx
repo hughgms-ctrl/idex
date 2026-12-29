@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useChurch } from '@/features/church/church-context'
 import { usePastServices, type PastService } from '@/features/songs/queries'
+import { firstName } from '@/features/songs/singer-keys'
 import { APP_TIMEZONE, formatEventDate } from '@/lib/format'
 
 const MONTH = new Intl.DateTimeFormat('pt-BR', {
@@ -41,7 +42,9 @@ export function PastServicesPage() {
     const q = normalize(query.trim())
     const filtered = q
       ? all.filter((e) =>
-          normalize([e.title, ...e.songs.map((s) => s.title)].join(' ')).includes(q),
+          normalize(
+            [e.title, ...e.songs.flatMap((s) => [s.title, s.singerName ?? ''])].join(' '),
+          ).includes(q),
         )
       : all
     const byMonth: { month: string; events: PastService[] }[] = []
@@ -72,8 +75,8 @@ export function PastServicesPage() {
         />
         <Input
           type="search"
-          aria-label="Buscar culto ou música"
-          placeholder="Buscar por culto ou música"
+          aria-label="Buscar culto, música ou cantor"
+          placeholder="Buscar por culto, música ou cantor"
           className="pl-9"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -116,6 +119,11 @@ export function PastServicesPage() {
                           <li key={`${s.id}-${i}`} className="flex items-baseline gap-2">
                             <span className="w-4 font-mono text-xs">{i + 1}</span>
                             <span className="min-w-0 flex-1 truncate">{s.title}</span>
+                            {s.singerName && (
+                              <span className="text-foreground/80 shrink-0 text-xs">
+                                {firstName(s.singerName)}
+                              </span>
+                            )}
                             {s.key && (
                               <span className="text-primary font-mono text-xs font-semibold">
                                 {s.key}

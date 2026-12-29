@@ -1,11 +1,15 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
+import type { ManualSingerKey, SingerHistoryRow } from '@/features/songs/singer-keys'
 import { supabase } from '@/lib/supabase'
 
 export const songKeys = {
   all: ['songs'] as const,
   list: (ministryId: string) => ['songs', 'list', ministryId] as const,
   detail: (songId: string) => ['songs', 'detail', songId] as const,
+  singerKeys: (songId: string) => ['songs', 'singer-keys', songId] as const,
+  ministrySingerKeys: (ministryId: string) =>
+    ['songs', 'ministry-singer-keys', ministryId] as const,
   setlist: (eventId: string) => ['songs', 'setlist', eventId] as const,
   nextServices: (ministryId: string) => ['songs', 'next-services', ministryId] as const,
 }
@@ -51,7 +55,9 @@ export function useSetlist(eventId: string | undefined) {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('setlists')
-        .select('id, notes, event_id, setlist_items(id, position, key, notes, song_id, songs(*))')
+        .select(
+          'id, notes, event_id, setlist_items(id, position, key, notes, song_id, singer_member_id, ministry_members(id, profiles(full_name)), songs(*))',
+        )
         .eq('event_id', eventId ?? '')
         .maybeSingle()
       if (error) throw error
@@ -66,6 +72,120 @@ export function useSetlist(eventId: string | undefined) {
 
 export type Setlist = NonNullable<NonNullable<ReturnType<typeof useSetlist>['data']>>
 export type SetlistItem = Setlist['setlist_items'][number]
+
+/** Tons cadastrados manualmente + histórico de cultos de uma música por cantor. */
+export function useSongSingerKeys(songId: string | undefined) {
+  return useQuery({
+    queryKey: songKeys.singerKeys(songId ?? ''),
+    enabled: Boolean(songId),
+    queryFn: async (): Promise<{ manual: ManualSingerKey[]; history: SingerHistoryRow[] }> => {
+      const [manualRes, histRes] = await Promise.all([
+        supabase
+          .from('song_singer_keys')
+          .select(
+            'id, song_id, ministry_member_id, key, updated_at, ministry_members(profiles(full_name))',
+          )
+          .eq('song_id', songId ?? ''),
+        supabase
+          .from('setlist_items')
+          .select(
+            'song_id, singer_member_id, key, ministry_members(profiles(full_name)), setlists!inner(events!inner(id, title, starts_at))',
+          )
+          .eq('song_id', songId ?? '')
+          .not('singer_member_id', 'is', null)
+          .not('key', 'is', null),
+      ])
+      if (manualRes.error) throw manualRes.error
+      if (histRes.error) throw histRes.error
+
+      const manual: ManualSingerKey[] = manualRes.data.map((r) => ({
+        id: r.id,
+        songId: r.song_id,
+        memberId: r.ministry_member_id,
+        name: r.ministry_members?.profiles?.full_name?.trim() || 'Sem nome',
+        key: r.key,
+        updatedAt: r.updated_at,
+      }))
+
+      const history: SingerHistoryRow[] = histRes.data
+        .flatMap((r) => {
+          const ev = r.setlists?.events
+          if (!r.singer_member_id || !r.key || !ev) return []
+          return [
+            {
+              songId: r.song_id,
+              memberId: r.singer_member_id,
+              name: r.ministry_members?.profiles?.full_name?.trim() || 'Sem nome',
+              key: r.key,
+              eventId: ev.id,
+              eventTitle: ev.title,
+              startsAt: ev.starts_at,
+            },
+          ]
+        })
+        .sort((a, b) => b.startsAt.localeCompare(a.startsAt))
+
+      return { manual, history }
+    },
+  })
+}
+
+/** Tons por cantor do ministério (manuais + histórico de cultos) para sugerir tom ao montar o setlist. */
+export function useMinistrySingerKeys(ministryId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: songKeys.ministrySingerKeys(ministryId ?? ''),
+    enabled: Boolean(ministryId) && enabled,
+    queryFn: async (): Promise<{ manual: ManualSingerKey[]; history: SingerHistoryRow[] }> => {
+      const [manualRes, histRes] = await Promise.all([
+        supabase
+          .from('song_singer_keys')
+          .select(
+            'id, song_id, ministry_member_id, key, updated_at, songs!inner(ministry_id), ministry_members(profiles(full_name))',
+          )
+          .eq('songs.ministry_id', ministryId ?? ''),
+        supabase
+          .from('setlist_items')
+          .select(
+            'song_id, singer_member_id, key, ministry_members(profiles(full_name)), setlists!inner(events!inner(id, title, starts_at, ministry_id))',
+          )
+          .eq('setlists.events.ministry_id', ministryId ?? '')
+          .not('singer_member_id', 'is', null)
+          .not('key', 'is', null),
+      ])
+      if (manualRes.error) throw manualRes.error
+      if (histRes.error) throw histRes.error
+
+      const manual: ManualSingerKey[] = manualRes.data.map((r) => ({
+        id: r.id,
+        songId: r.song_id,
+        memberId: r.ministry_member_id,
+        name: r.ministry_members?.profiles?.full_name?.trim() || 'Sem nome',
+        key: r.key,
+        updatedAt: r.updated_at,
+      }))
+
+      const history: SingerHistoryRow[] = histRes.data
+        .flatMap((r) => {
+          const ev = r.setlists?.events
+          if (!r.singer_member_id || !r.key || !ev) return []
+          return [
+            {
+              songId: r.song_id,
+              memberId: r.singer_member_id,
+              name: r.ministry_members?.profiles?.full_name?.trim() || 'Sem nome',
+              key: r.key,
+              eventId: ev.id,
+              eventTitle: ev.title,
+              startsAt: ev.starts_at,
+            },
+          ]
+        })
+        .sort((a, b) => b.startsAt.localeCompare(a.startsAt))
+
+      return { manual, history }
+    },
+  })
+}
 
 /** Próximos cultos (para o setlist). */
 export function useNextServices(ministryId: string | undefined, limit = 4) {
@@ -117,7 +237,7 @@ export function usePastServices(ministryId: string | undefined) {
       const { data, error } = await supabase
         .from('events')
         .select(
-          'id, title, starts_at, setlists(id, setlist_items(position, key, songs(id, title)))',
+          'id, title, starts_at, setlists(id, setlist_items(position, key, singer_member_id, ministry_members(profiles(full_name)), songs(id, title)))',
         )
         .eq('ministry_id', ministryId ?? '')
         .eq('kind', 'service')
@@ -133,6 +253,8 @@ export function usePastServices(ministryId: string | undefined) {
               setlist_items: {
                 position: number
                 key: string | null
+                singer_member_id: string | null
+                ministry_members: { profiles: { full_name: string | null } | null } | null
                 songs: { id: string; title: string } | null
               }[]
             }
@@ -140,7 +262,18 @@ export function usePastServices(ministryId: string | undefined) {
           | undefined
         const songs = [...(first?.setlist_items ?? [])]
           .sort((a, b) => a.position - b.position)
-          .flatMap((i) => (i.songs ? [{ id: i.songs.id, title: i.songs.title, key: i.key }] : []))
+          .flatMap((i) =>
+            i.songs
+              ? [
+                  {
+                    id: i.songs.id,
+                    title: i.songs.title,
+                    key: i.key,
+                    singerName: i.ministry_members?.profiles?.full_name?.trim() || null,
+                  },
+                ]
+              : [],
+          )
         return { id: e.id, title: e.title, starts_at: e.starts_at, songs }
       })
     },

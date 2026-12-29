@@ -178,7 +178,13 @@ function SongItem({
   const key = serviceKey(item)
   const semitones = serviceSemitones(item)
   const accidentals = resolveAccidentals(prefFor(useAccidentalsPrefs(), song?.id), key)
-  const details = [song?.artist, song?.bpm ? `${song.bpm} BPM` : null, song?.time_signature]
+  const singerName = item.ministry_members?.profiles?.full_name?.trim() || null
+  const details = [
+    singerName ? `Lead: ${singerName}` : null,
+    song?.artist,
+    song?.bpm ? `${song.bpm} BPM` : null,
+    song?.time_signature,
+  ]
     .filter(Boolean)
     .join(' · ')
 

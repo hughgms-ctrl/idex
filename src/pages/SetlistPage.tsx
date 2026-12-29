@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { Link, useParams } from 'react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -10,17 +11,21 @@ import { Panel } from '@/components/Section'
 import { Button } from '@/components/ui/button'
 import { NativeSelect } from '@/components/ui/native-select'
 import { useChurch } from '@/features/church/church-context'
+import { useMinistryMembers } from '@/features/members/queries'
+import { useMinistryRoles } from '@/features/ministries/queries'
 import { useEvent } from '@/features/schedule/queries'
 import {
   songKeys,
   useCanEditSetlist,
+  useMinistrySingerKeys,
   useSetlist,
   useSongs,
   type SetlistItem,
 } from '@/features/songs/queries'
+import { firstName, groupSingerOptions, suggestKeyForSinger } from '@/features/songs/singer-keys'
 import { useOfflineNextSetlist } from '@/features/songs/useOfflineNextSetlist'
 import { errorMessage } from '@/lib/errors'
-import { formatEventDate } from '@/lib/format'
+import { formatDayMonth, formatEventDate } from '@/lib/format'
 import { KEY_OPTIONS } from '@/lib/music'
 import { supabase } from '@/lib/supabase'
 
@@ -30,7 +35,11 @@ export function SetlistPage() {
   const event = useEvent(eventId)
   const setlist = useSetlist(eventId)
   const canEdit = useCanEditSetlist(eventId).data === true
-  const songs = useSongs(canEdit ? ministry?.id : undefined)
+  const ministryId = event.data?.ministry_id ?? ministry?.id
+  const songs = useSongs(canEdit ? ministryId : undefined)
+  const members = useMinistryMembers(canEdit ? ministryId : undefined)
+  const roles = useMinistryRoles(canEdit ? ministryId : undefined)
+  const singerKeys = useMinistrySingerKeys(ministryId, canEdit)
   const queryClient = useQueryClient()
   useOfflineNextSetlist(eventId)
   const invalidate = () =>
@@ -38,6 +47,21 @@ export function SetlistPage() {
       queryClient.invalidateQueries({ queryKey: songKeys.setlist(eventId) }),
       queryClient.invalidateQueries({ queryKey: songKeys.all }),
     ])
+
+  const singerOptions = useMemo(
+    () =>
+      groupSingerOptions(
+        members.data ?? [],
+        event.data?.schedule_assignments ?? [],
+        roles.data ?? [],
+      ),
+    [members.data, event.data?.schedule_assignments, roles.data],
+  )
+
+  const memberNameById = useMemo(
+    () => new Map((members.data ?? []).map((m) => [m.id, m.name])),
+    [members.data],
+  )
 
   const add = useMutation({
     mutationFn: async (songId: string) => {
@@ -75,6 +99,41 @@ export function SetlistPage() {
       if (error) throw error
     },
     onSuccess: invalidate,
+    onError: (err) => toast.error(errorMessage(err)),
+  })
+
+  const setSinger = useMutation({
+    mutationFn: async ({ item, singerId }: { item: SetlistItem; singerId: string | null }) => {
+      const patch: { singer_member_id: string | null; key?: string | null } = {
+        singer_member_id: singerId,
+      }
+      let toastText: string | null = null
+      if (singerId) {
+        const suggested = suggestKeyForSinger(
+          item.song_id,
+          singerId,
+          singerKeys.data?.manual ?? [],
+          singerKeys.data?.history ?? [],
+        )
+        if (suggested) {
+          patch.key = suggested.key
+          if (suggested.key !== item.key) {
+            const name = firstName(memberNameById.get(singerId))
+            toastText =
+              suggested.source === 'history'
+                ? `Tom ajustado para ${suggested.key} (último de ${name}${suggested.lastSungAt ? ` em ${formatDayMonth(suggested.lastSungAt)}` : ''})`
+                : `Tom ajustado para ${suggested.key} (tom salvo de ${name})`
+          }
+        }
+      }
+      const { error } = await supabase.from('setlist_items').update(patch).eq('id', item.id)
+      if (error) throw error
+      return toastText
+    },
+    onSuccess: async (toastText) => {
+      await invalidate()
+      if (toastText) toast.info(toastText)
+    },
     onError: (err) => toast.error(errorMessage(err)),
   })
 
@@ -117,7 +176,7 @@ export function SetlistPage() {
     <>
       <Button asChild variant="ghost" className="-ml-3 self-start">
         <Link to="/repertorio">
-          <ArrowLeft aria-hidden="true" /> Cifras
+          <ArrowLeft aria-hidden="true" /> Músicas
         </Link>
       </Button>
       <PageHeader
@@ -127,7 +186,8 @@ export function SetlistPage() {
       />
       {canEdit && (
         <p className="text-muted-foreground text-[13px]">
-          O tom escolhido aqui vale para toda a banda.
+          O tom escolhido aqui vale para toda a banda. Ao escolher quem canta, o tom se ajusta pelo
+          histórico quando houver.
         </p>
       )}
 
@@ -139,83 +199,137 @@ export function SetlistPage() {
         </Panel>
       ) : (
         <ol className="bg-card flex flex-col overflow-hidden rounded-2xl border">
-          {items.map((item, i) => (
-            <li
-              key={item.id}
-              className="flex items-center gap-2 border-b px-3 py-2 last:border-b-0"
-            >
-              <span className="text-muted-foreground w-5 text-center font-mono text-[13px]">
-                {i + 1}
-              </span>
-              <Link
-                to={`/repertorio/${item.song_id}?culto=${eventId}${item.key ? `&tom=${encodeURIComponent(item.key)}` : ''}`}
-                className="flex min-h-11 min-w-0 flex-1 flex-col justify-center"
+          {items.map((item, i) => {
+            const singerName = item.ministry_members?.profiles?.full_name?.trim() || null
+            const knownOptionIds = new Set([
+              ...singerOptions.scheduled.map((o) => o.memberId),
+              ...singerOptions.others.map((o) => o.memberId),
+            ])
+            const missingCurrentSinger =
+              item.singer_member_id && !knownOptionIds.has(item.singer_member_id)
+
+            return (
+              <li
+                key={item.id}
+                className="flex flex-col gap-2 border-b px-3 py-2.5 last:border-b-0"
               >
-                <span className="truncate text-[15px]">{item.songs?.title}</span>
-                {item.songs?.artist && (
-                  <span className="text-muted-foreground truncate text-xs">
-                    {item.songs.artist}
+                <div className="flex items-center gap-2">
+                  <span className="text-muted-foreground w-5 text-center font-mono text-[13px]">
+                    {i + 1}
                   </span>
-                )}
-              </Link>
-              {canEdit ? (
-                <>
-                  <NativeSelect
-                    aria-label={`Tom de ${item.songs?.title}`}
-                    wrapperClassName="w-24 shrink-0"
-                    className="px-2.5 font-mono"
-                    value={item.key ?? ''}
-                    onChange={(e) => setKey.mutate({ id: item.id, key: e.target.value || null })}
+                  <Link
+                    to={`/repertorio/${item.song_id}?culto=${eventId}${item.key ? `&tom=${encodeURIComponent(item.key)}` : ''}`}
+                    className="flex min-h-11 min-w-0 flex-1 flex-col justify-center"
                   >
-                    <option value="">—</option>
-                    {KEY_OPTIONS.map((k) => (
-                      <option key={k} value={k}>
-                        {k}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                  <div className="flex flex-col">
-                    <button
-                      type="button"
-                      aria-label="Subir"
-                      disabled={i === 0 || move.isPending}
-                      onClick={() => {
-                        const prev = items[i - 1]
-                        if (prev) move.mutate({ a: item, b: prev })
-                      }}
-                      className="text-muted-foreground flex h-6 w-9 items-center justify-center disabled:opacity-30"
+                    <span className="truncate text-[15px]">{item.songs?.title}</span>
+                    {(item.songs?.artist || (!canEdit && singerName)) && (
+                      <span className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                        {item.songs?.artist && (
+                          <span className="truncate">{item.songs.artist}</span>
+                        )}
+                        {!canEdit && singerName && (
+                          <span className="bg-secondary text-foreground rounded-full px-2 py-0.5 text-[11px] font-medium">
+                            Lead: {firstName(singerName)}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </Link>
+                  {canEdit ? (
+                    <>
+                      <div className="flex flex-col">
+                        <button
+                          type="button"
+                          aria-label="Subir"
+                          disabled={i === 0 || move.isPending}
+                          onClick={() => {
+                            const prev = items[i - 1]
+                            if (prev) move.mutate({ a: item, b: prev })
+                          }}
+                          className="text-muted-foreground flex h-6 w-9 items-center justify-center disabled:opacity-30"
+                        >
+                          <ArrowUp className="size-4" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Descer"
+                          disabled={i === items.length - 1 || move.isPending}
+                          onClick={() => {
+                            const nextItem = items[i + 1]
+                            if (nextItem) move.mutate({ a: item, b: nextItem })
+                          }}
+                          className="text-muted-foreground flex h-6 w-9 items-center justify-center disabled:opacity-30"
+                        >
+                          <ArrowDown className="size-4" />
+                        </button>
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Tirar ${item.songs?.title} do setlist`}
+                        onClick={() => remove.mutate(item.id)}
+                      >
+                        <X className="size-4" />
+                      </Button>
+                    </>
+                  ) : (
+                    <span className="bg-secondary text-primary rounded-lg px-2 py-1 font-mono text-[13px] font-semibold">
+                      {item.key ?? item.songs?.original_key ?? '—'}
+                    </span>
+                  )}
+                </div>
+
+                {canEdit && (
+                  <div className="flex items-center gap-2 pl-7">
+                    <NativeSelect
+                      aria-label={`Quem canta ${item.songs?.title}`}
+                      wrapperClassName="min-w-0 flex-1"
+                      value={item.singer_member_id ?? ''}
+                      onChange={(e) => setSinger.mutate({ item, singerId: e.target.value || null })}
                     >
-                      <ArrowUp className="size-4" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Descer"
-                      disabled={i === items.length - 1 || move.isPending}
-                      onClick={() => {
-                        const nextItem = items[i + 1]
-                        if (nextItem) move.mutate({ a: item, b: nextItem })
-                      }}
-                      className="text-muted-foreground flex h-6 w-9 items-center justify-center disabled:opacity-30"
+                      <option value="">Quem canta…</option>
+                      {missingCurrentSinger && (
+                        <option value={item.singer_member_id!}>{singerName ?? 'Integrante'}</option>
+                      )}
+                      {singerOptions.scheduled.length > 0 && (
+                        <optgroup label="Escalados no culto">
+                          {singerOptions.scheduled.map((o) => (
+                            <option key={o.memberId} value={o.memberId}>
+                              {o.name}
+                              {o.roleLabel ? ` (${o.roleLabel})` : ''}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {singerOptions.others.length > 0 && (
+                        <optgroup label="Outros do ministério">
+                          {singerOptions.others.map((o) => (
+                            <option key={o.memberId} value={o.memberId}>
+                              {o.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </NativeSelect>
+                    <NativeSelect
+                      aria-label={`Tom de ${item.songs?.title}`}
+                      wrapperClassName="w-24 shrink-0"
+                      className="px-2.5 font-mono"
+                      value={item.key ?? ''}
+                      onChange={(e) => setKey.mutate({ id: item.id, key: e.target.value || null })}
                     >
-                      <ArrowDown className="size-4" />
-                    </button>
+                      <option value="">—</option>
+                      {KEY_OPTIONS.map((k) => (
+                        <option key={k} value={k}>
+                          {k}
+                        </option>
+                      ))}
+                    </NativeSelect>
                   </div>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Tirar ${item.songs?.title} do setlist`}
-                    onClick={() => remove.mutate(item.id)}
-                  >
-                    <X className="size-4" />
-                  </Button>
-                </>
-              ) : (
-                <span className="bg-secondary text-primary rounded-lg px-2 py-1 font-mono text-[13px] font-semibold">
-                  {item.key ?? item.songs?.original_key ?? '—'}
-                </span>
-              )}
-            </li>
-          ))}
+                )}
+              </li>
+            )
+          })}
         </ol>
       )}
 
