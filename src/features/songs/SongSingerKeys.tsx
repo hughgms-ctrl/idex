@@ -98,7 +98,7 @@ export function SongSingerKeys({
   return (
     <section
       aria-label="Tons por cantor"
-      className="bg-card mt-6 flex flex-col gap-3 rounded-2xl border p-4"
+      className="bg-card mb-4 flex flex-col gap-3 rounded-2xl border p-3.5"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
