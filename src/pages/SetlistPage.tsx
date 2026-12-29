@@ -164,7 +164,9 @@ export function SetlistPage() {
     onError: (err) => toast.error(errorMessage(err)),
   })
 
-  if (event.error) return <ErrorState error={event.error} />
+  if (event.error) return <ErrorState error={event.error} onRetry={() => void event.refetch()} />
+  if (setlist.error)
+    return <ErrorState error={setlist.error} onRetry={() => void setlist.refetch()} />
   if (event.isPending || setlist.isPending) return <FullScreenLoader />
   if (!event.data) return <ErrorState error="Culto não encontrado." />
 

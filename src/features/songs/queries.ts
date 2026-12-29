@@ -53,18 +53,37 @@ export function useSetlist(eventId: string | undefined) {
     queryKey: songKeys.setlist(eventId ?? ''),
     enabled: Boolean(eventId),
     queryFn: async () => {
-      const { data, error } = await supabase
+      const res = await supabase
         .from('setlists')
         .select(
           'id, notes, event_id, setlist_items(id, position, key, notes, song_id, singer_member_id, ministry_members(id, profiles(full_name)), songs(*))',
         )
         .eq('event_id', eventId ?? '')
         .maybeSingle()
-      if (error) throw error
-      if (!data) return null
+
+      if (res.error) {
+        // Enquanto a migration de cantor não for aplicada no banco remoto, cai para a leitura antiga
+        if (res.error.code === '42703' || res.error.code === 'PGRST200') {
+          const fallback = await supabase
+            .from('setlists')
+            .select('id, notes, event_id, setlist_items(id, position, key, notes, song_id, songs(*))')
+            .eq('event_id', eventId ?? '')
+            .maybeSingle()
+          if (fallback.error) throw fallback.error
+          if (!fallback.data) return null
+          return {
+            ...fallback.data,
+            setlist_items: [...fallback.data.setlist_items]
+              .sort((a, b) => a.position - b.position)
+              .map((i) => ({ ...i, singer_member_id: null as string | null, ministry_members: null })),
+          }
+        }
+        throw res.error
+      }
+      if (!res.data) return null
       return {
-        ...data,
-        setlist_items: [...data.setlist_items].sort((a, b) => a.position - b.position),
+        ...res.data,
+        setlist_items: [...res.data.setlist_items].sort((a, b) => a.position - b.position),
       }
     },
   })
