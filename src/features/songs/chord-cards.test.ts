@@ -277,4 +277,87 @@ describe('chord-cards (schemaVersion 1)', () => {
       lyric: 'Jesus',
     })
   })
+
+  it('aceita mark por compasso, preserva na transposição e destaca só o compasso marcado', async () => {
+    const parsed = parseChordCardsData({
+      schemaVersion: 1,
+      song: {
+        title: 'Sou Grato Por Seu Amor',
+        artist: 'Get Worship',
+        originalKey: 'D',
+        timeSignature: '4/4',
+        bpm: 72,
+      },
+      cards: [
+        {
+          section: 'REFRÃO',
+          repeat: '4 de 5',
+          bpm: 72,
+          dynamics: 'CRESCENDO',
+          cue: '[ENTRA NO D — grande pausa no compasso 2, toda a banda no 3]',
+          rows: [
+            {
+              bars: [
+                { chords: [{ chord: 'D', beats: 4 }] },
+                { chords: [{ chord: 'D7M', beats: 4 }] },
+              ],
+            },
+            {
+              bars: [
+                {
+                  mark: ' ENTRA AQUI ',
+                  chords: [
+                    { chord: 'A', beats: 2 },
+                    { chord: 'G', beats: 2 },
+                  ],
+                },
+                {
+                  chords: [
+                    { chord: 'A', beats: 2 },
+                    { chord: 'G', beats: 2 },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+
+    const barMarked = parsed.data.cards[0]!.rows[1]!.bars[0]!
+    const barNormal = parsed.data.cards[0]!.rows[1]!.bars[1]!
+    expect(barMarked.mark).toBe('ENTRA AQUI')
+    expect(barNormal.mark).toBeUndefined()
+
+    // Transposição de D para G (+5): A–G vira D–C e a marca acompanha o compasso
+    const inG = transposeChordCardsDeck(parsed.data, semitonesForDeck('D', 'G'), 'auto')
+    expect(inG.currentKey).toBe('G')
+    const markedInG = inG.deck.cards[0]!.rows[1]!.bars[0]!
+    const normalInG = inG.deck.cards[0]!.rows[1]!.bars[1]!
+    expect(markedInG.chords.map((c) => c.chord)).toEqual(['D', 'C'])
+    expect(markedInG.mark).toBe('ENTRA AQUI')
+    expect(normalInG.mark).toBeUndefined()
+
+    // Renderização do canvas: só 1 compasso destacado com selo e borda verde-limão
+    const { createElement } = await import('react')
+    const { renderToStaticMarkup } = await import('react-dom/server')
+    const { ChordCardCanvas } = await import('@/features/songs/ChordCardCanvas')
+    const html = renderToStaticMarkup(
+      createElement(ChordCardCanvas, {
+        card: inG.deck.cards[0]!,
+        songMeta: inG.deck.song,
+        songTitle: inG.deck.song.title,
+        currentKey: inG.currentKey,
+        cardIndex: 9,
+        totalCards: 13,
+      }),
+    )
+    expect(html.match(/data-bar-marked="true"/g)).toHaveLength(1)
+    expect(html.match(/data-bar-mark="ENTRA AQUI"/g)).toHaveLength(1)
+    expect(html).toContain('ENTRA AQUI')
+    expect(html).toContain('#d4f04a')
+  })
 })
+

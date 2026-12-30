@@ -56,6 +56,7 @@ export type ChordCardBar = {
   chords: ChordCardChordSlot[]
   lyric?: string
   pickup?: boolean
+  mark?: string
 }
 
 export type ChordCardRow = {
@@ -150,6 +151,7 @@ const barSchema = z.object({
     .max(8, 'Máximo de 8 acordes por compasso.'),
   lyric: z.string().trim().max(160).optional(),
   pickup: z.boolean().optional(),
+  mark: z.string().trim().max(60).optional(),
 })
 
 const rowSchema = z.object({

@@ -443,6 +443,7 @@ export function ChordCardCanvas({
 }
 
 function BarCell({ bar, hasRightBorder }: { bar: ChordCardBar; hasRightBorder: boolean }) {
+  const mark = bar.mark?.trim() || undefined
   const maxChordLen = Math.max(...bar.chords.map((c) => c.chord.length))
   const chordSizeCqw =
     bar.chords.length > 1
@@ -457,14 +458,37 @@ function BarCell({ bar, hasRightBorder }: { bar: ChordCardBar; hasRightBorder: b
 
   return (
     <div
-      className={cn('flex flex-col justify-center', hasRightBorder && 'border-r border-white/15')}
+      data-bar-marked={mark ? 'true' : undefined}
+      className={cn(
+        'relative flex flex-col justify-center',
+        hasRightBorder && 'border-r border-white/15',
+        mark && 'z-10 bg-[#d4f04a]/[0.09]',
+      )}
       style={{
         paddingLeft: '3cqw',
         paddingRight: '2.4cqw',
         paddingTop: `calc(2.1cqw * var(--card-density))`,
         paddingBottom: `calc(1.9cqw * var(--card-density))`,
+        ...(mark ? { boxShadow: 'inset 0 0 0 0.9cqw #d4f04a' } : {}),
       }}
     >
+      {mark && (
+        <span
+          data-bar-mark={mark}
+          className="max-w-full self-start truncate rounded-[1.1cqw] bg-[#d4f04a] font-extrabold tracking-[0.04em] text-[#0b0d11] uppercase"
+          style={{
+            fontSize: `calc(2.9cqw * var(--card-density))`,
+            lineHeight: 1.08,
+            paddingLeft: '1.6cqw',
+            paddingRight: '1.6cqw',
+            paddingTop: '0.55cqw',
+            paddingBottom: '0.55cqw',
+            marginBottom: `calc(0.9cqw * var(--card-density))`,
+          }}
+        >
+          {mark}
+        </span>
+      )}
       <div className="flex w-full flex-nowrap items-start" style={{ gap: '2cqw' }}>
         {bar.chords.map((slot, si) => (
           <div key={si} className="flex min-w-0 flex-col" style={{ flex: `${slot.beats} 1 0%` }}>
