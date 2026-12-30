@@ -58,7 +58,8 @@ import { SongSingerKeys } from '@/features/songs/SongSingerKeys'
 import { songLinks } from '@/features/songs/links'
 import { useSetlist, useSong } from '@/features/songs/queries'
 import { firstName } from '@/features/songs/singer-keys'
-import { semitonesBetween, transposeKey } from '@/lib/music'
+import { resolveSongKey } from '@/features/songs/song-key'
+import { semitonesBetween } from '@/lib/music'
 import { cn } from '@/lib/utils'
 
 const SPEEDS = [12, 20, 30, 45] // pixels por segundo
@@ -141,30 +142,33 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
 
   const accidentalsPref = useAccidentalsPref(songId)
 
-  // Tom da cifra e do áudio andam juntos: com áudio, o tom da tela é o do
-  // áudio + o que foi mudado no player; mudar a cifra muda o player. Ao abrir
-  // (ou trocar de áudio) o player vai para o tom que a tela mostra.
+  const items = setlist.data?.setlist_items ?? []
+  const index = items.findIndex((i) => i.song_id === (song.data?.id ?? songId))
+  const currentSetlistItem = index >= 0 ? items[index] : undefined
+  const rawDeck = song.data ? readChordCards(song.data.cards_data) : null
+
+  // Fonte única de verdade para o tom da cifra e dos cards:
+  // ajuste manual (`semi`) > tom do setlist (`?tom=` ou `currentSetlistItem.key`) > original.
+  // Nunca depende do estado assíncrono do player de áudio (`files.data` ou `player.semitones`),
+  // evitando que recarregamentos ou o carregamento tardio de áudios voltem ao tom original no culto.
+  const { effectiveTargetKey, baseKey, semitones, transposedKey, resetSemi } = resolveSongKey({
+    songOriginalKey: song.data?.original_key,
+    deckOriginalKey: rawDeck?.song.originalKey,
+    urlTargetKey: targetKey,
+    setlistKey: currentSetlistItem?.key,
+    manualSemi: semi,
+  })
+
+  // Sincroniza o player de áudio (único ou Multitracks) com o tom exibido na tela.
   const linked = linkedAudio(song.data, files.data, storedMix, audioId)
-  const shownSemi = useRef<number | null>(null)
-  const syncedFor = useRef<string | null>(null)
   const linkedPlayer = linked?.multitrack ? multitrack : engine
-  const shownNow = linked
-    ? linked.audioSemi + linkedPlayer.semitones
-    : (semi ?? semitonesBetween(song.data?.original_key, targetKey))
   useEffect(() => {
-    shownSemi.current = shownNow
-  }, [shownNow])
-  useEffect(() => {
-    if (!linked || syncedFor.current === linked.identity) return
-    const first = syncedFor.current === null
-    syncedFor.current = linked.identity
-    const original = song.data?.original_key
-    const wanted = first
-      ? (semi ?? (targetKey ? semitonesBetween(original, targetKey) : null))
-      : shownSemi.current
-    if (wanted === null) return
-    linkedPlayer.setSemitones(wanted - linked.audioSemi)
-  }, [linked, linkedPlayer, semi, targetKey, song.data?.original_key])
+    if (!linked) return
+    const desired = Math.max(-12, Math.min(12, semitones - linked.audioSemi))
+    if (linkedPlayer.semitones !== desired) {
+      linkedPlayer.setSemitones(desired)
+    }
+  }, [linked, linkedPlayer, semitones])
 
   if (song.error) return <ErrorState error={song.error} onRetry={() => void song.refetch()} />
   if (song.isPending) return <FullScreenLoader />
@@ -180,34 +184,28 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
     audios.map((a) => a.id),
   )
   const multitrackOn = !!files.data && mix.active && mix.tracks.length > 0
-  const player = multitrackOn ? multitrack : engine
-  // sem áudio: a cifra parte do tom do culto (ou o original) e muda sozinha;
-  // com áudio: tom do áudio + o que mudou no player (os dois juntos)
-  const baseSemi = semitonesBetween(s.original_key, targetKey)
-  const semitones = linked ? linked.audioSemi + player.semitones : (semi ?? baseSemi)
-  // "voltar": ao tom do culto; sem culto, ao do áudio (ou o original)
-  const resetSemi = targetKey ? baseSemi : linked ? linked.audioSemi : 0
   const changeKey = (delta: number) => {
-    if (linked) player.setSemitones(player.semitones + delta)
-    else setSemi(semitones + delta)
+    setSemi(Math.max(-12, Math.min(12, semitones + delta)))
   }
+  const setPlayerSemitones = (playerSemi: number) => {
+    const clamped = Math.max(-12, Math.min(12, playerSemi))
+    linkedPlayer.setSemitones(clamped)
+    setSemi(linked ? linked.audioSemi + clamped : clamped)
+  }
+  const mixerSearch = params.toString() ? `?${params.toString()}` : ''
   const openMixer = () => {
     engine.pause()
     if (opensInNewWindow() && openMixerWindow(s.id)) return
     multitrack.pause()
-    navigate(mixerPath(s.id))
+    navigate(mixerPath(s.id, mixerSearch))
   }
   const links = songLinks(s.links)
-  const transposedKey = s.original_key ? transposeKey(s.original_key, semitones) : null
   const accidentals = resolveAccidentals(accidentalsPref, transposedKey)
   // com A#/Bb escolhido à mão, o tom mostrado segue a mesma grafia
   const currentKey =
     transposedKey && accidentalsPref !== 'auto'
       ? spellChord(transposedKey, accidentalsPref)
       : transposedKey
-  const items = setlist.data?.setlist_items ?? []
-  const index = items.findIndex((i) => i.song_id === s.id)
-  const currentSetlistItem = index >= 0 ? items[index] : undefined
   const currentSingerName =
     currentSetlistItem?.ministry_members?.profiles?.full_name?.trim() || null
   const prev = index > 0 ? items[index - 1] : undefined
@@ -224,7 +222,6 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
     .filter(Boolean)
     .join(' · ')
 
-  const rawDeck = readChordCards(s.cards_data)
   const listHref = eventId ? `/repertorio/culto/${eventId}` : '/repertorio'
   const prevSongUrl =
     prev && event
@@ -377,7 +374,7 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
                   songBpm={s.bpm}
                   songKey={s.original_key}
                   beats={beatsPerBar(s.time_signature)}
-                  engine={multitrack}
+                  engine={{ ...multitrack, setSemitones: setPlayerSemitones }}
                   onOpenMixer={openMixer}
                   minimized={collapsed}
                 />
@@ -404,7 +401,7 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
                   songBpm={s.bpm}
                   songKey={s.original_key}
                   beats={beatsPerBar(s.time_signature)}
-                  engine={engine}
+                  engine={{ ...engine, setSemitones: setPlayerSemitones }}
                   manageHref={
                     can(s.ministry_id, 'song_files') ? `/repertorio/${s.id}/audios` : undefined
                   }
@@ -588,14 +585,8 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
                     ))}
                   </span>
                   {semitones !== resetSemi && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() =>
-                        linked ? player.setSemitones(resetSemi - linked.audioSemi) : setSemi(null)
-                      }
-                    >
-                      Voltar ao tom {targetKey ? 'do culto' : linked ? 'do áudio' : 'original'}
+                    <Button variant="ghost" size="sm" onClick={() => setSemi(null)}>
+                      Voltar ao tom {effectiveTargetKey ? 'do culto' : 'original'}
                     </Button>
                   )}
                 </div>
@@ -615,17 +606,15 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
                     songId={s.id}
                     churchId={s.church_id}
                     ministryId={s.ministry_id}
-                    originalKey={s.original_key}
+                    originalKey={baseKey}
                     currentKey={currentKey}
                     canEdit={canEditSong || can(s.ministry_id, 'setlists')}
                     onSelectKey={(nextKey, singerName) => {
-                      if (!s.original_key) {
+                      if (!baseKey) {
                         toast.info(`Tom de ${firstName(singerName)}: ${nextKey}`)
                         return
                       }
-                      const wanted = semitonesBetween(s.original_key, nextKey)
-                      if (linked) player.setSemitones(wanted - linked.audioSemi)
-                      else setSemi(wanted)
+                      setSemi(semitonesBetween(baseKey, nextKey))
                       toast.info(`Cifra no tom de ${firstName(singerName)} (${nextKey})`)
                     }}
                   />

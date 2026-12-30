@@ -41,6 +41,13 @@ export function MixerPage() {
   const set = (change: Parameters<typeof updateMix>[1]) =>
     updateMix(songId, (m) => change(cleanMix(m, order)))
 
+  const backParams = new URLSearchParams()
+  const cultoParam = params.get('culto')
+  const tomParam = params.get('tom')
+  if (cultoParam) backParams.set('culto', cultoParam)
+  if (tomParam) backParams.set('tom', tomParam)
+  const songHref = `/repertorio/${songId}${backParams.toString() ? `?${backParams.toString()}` : ''}`
+
   const backToSheet = () => {
     set((m) => ({ ...m, active: m.tracks.length > 0 }))
     if (asWindow) {
@@ -52,7 +59,7 @@ export function MixerPage() {
       window.close()
       return
     }
-    navigate(`/repertorio/${songId}`)
+    navigate(songHref)
   }
 
   return (
@@ -60,7 +67,7 @@ export function MixerPage() {
       <header className="flex items-center gap-2 px-3 pt-4 pb-2">
         {!asWindow && (
           <Button asChild variant="ghost" size="icon" aria-label="Voltar para a cifra">
-            <Link to={`/repertorio/${songId}`}>
+            <Link to={songHref}>
               <ArrowLeft className="size-5" />
             </Link>
           </Button>

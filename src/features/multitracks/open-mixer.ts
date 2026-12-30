@@ -2,8 +2,8 @@
 // volume, mudo e solo chegam aqui na hora). No celular e no app instalado,
 // abre na mesma tela e volta para a cifra.
 
-export function mixerPath(songId: string) {
-  return `/multitracks/${songId}`
+export function mixerPath(songId: string, search = '') {
+  return `/multitracks/${songId}${search}`
 }
 
 export function opensInNewWindow(): boolean {
