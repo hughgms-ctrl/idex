@@ -13,14 +13,34 @@ import {
   ChevronLeft,
   ChevronRight,
   FileText,
+  Gamepad2,
   Layers,
   ListMusic,
+  Mic,
+  MicOff,
   X,
 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { CARD_BG, ChordCardCanvas } from '@/features/songs/ChordCardCanvas'
 import { type ChordCardsDeck } from '@/features/songs/chord-cards'
+import {
+  attachMediaSessionController,
+  detectGamepadEdgePresses,
+  getSpeechRecognitionConstructor,
+  handsFreeSourceLabel,
+  loadGamepadMapping,
+  parseVoiceCommand,
+  resetGamepadMapping,
+  resolveGamepadButtonAction,
+  resolveHandsFreeKey,
+  saveGamepadMapping,
+  type GamepadMapping,
+  type HandsFreeAction,
+  type HandsFreeEvent,
+  type HandsFreeSource,
+  type SpeechRecognitionLike,
+} from '@/features/songs/hands-free-controls'
 import { type ReaderMode } from '@/features/songs/reader-mode'
 import { cn } from '@/lib/utils'
 
@@ -187,22 +207,151 @@ export function ChordCardsReader({
     if (index > 0) setIndex((i) => Math.max(0, i - 1))
   }, [index])
 
+  // Estado do modo pedal / controle sem fio (ativa ao receber o primeiro comando sem toque).
+  const [pedalActive, setPedalActive] = useState(false)
+  const [lastPedalSource, setLastPedalSource] = useState<HandsFreeSource | null>(null)
+  const [pedalPulse, setPedalPulse] = useState(false)
+  const pedalPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const [voiceEnabled, setVoiceEnabled] = useState(false)
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null)
+  const voiceNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const [gamepadMenuOpen, setGamepadMenuOpen] = useState(false)
+  const [gamepadMapping, setGamepadMapping] = useState<GamepadMapping>(() => loadGamepadMapping())
+  const [learningTarget, setLearningTarget] = useState<HandsFreeAction | null>(null)
+
+  const showTransientNotice = useCallback((message: string) => {
+    setVoiceNotice(message)
+    if (voiceNoticeTimerRef.current !== null) {
+      clearTimeout(voiceNoticeTimerRef.current)
+    }
+    voiceNoticeTimerRef.current = setTimeout(() => {
+      voiceNoticeTimerRef.current = null
+      setVoiceNotice(null)
+    }, 3200)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (pedalPulseTimerRef.current !== null) clearTimeout(pedalPulseTimerRef.current)
+      if (voiceNoticeTimerRef.current !== null) clearTimeout(voiceNoticeTimerRef.current)
+    }
+  }, [])
+
+  const handleHandsFreeCommand = useCallback(
+    (cmd: HandsFreeEvent) => {
+      setPedalActive(true)
+      setLastPedalSource(cmd.source)
+      setPedalPulse(true)
+      if (pedalPulseTimerRef.current !== null) {
+        clearTimeout(pedalPulseTimerRef.current)
+      }
+      pedalPulseTimerRef.current = setTimeout(() => {
+        pedalPulseTimerRef.current = null
+        setPedalPulse(false)
+      }, 280)
+
+      if (cmd.action === 'next') {
+        goNext()
+      } else {
+        goPrev()
+      }
+    },
+    [goNext, goPrev],
+  )
+
+  // 1. Teclado, pedal Bluetooth, botão selfie e teclas de volume (quando entregues pelo navegador).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowRight') {
+      if (e.defaultPrevented) return
+      if (e.key === 'Escape') {
         e.preventDefault()
-        goNext()
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault()
-        goPrev()
-      } else if (e.key === 'Escape') {
-        e.preventDefault()
-        onExit()
+        if (gamepadMenuOpen) {
+          setGamepadMenuOpen(false)
+          setLearningTarget(null)
+        } else {
+          onExit()
+        }
+        return
       }
+      const cmd = resolveHandsFreeKey({
+        key: e.key,
+        code: e.code,
+        repeat: e.repeat,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        target:
+          e.target instanceof HTMLElement
+            ? { tagName: e.target.tagName, isContentEditable: e.target.isContentEditable }
+            : null,
+      })
+      if (!cmd) return
+      e.preventDefault()
+      handleHandsFreeCommand(cmd)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [goNext, goPrev, onExit])
+  }, [gamepadMenuOpen, handleHandsFreeCommand, onExit])
+
+  // 2. Media Session API + áudio silencioso em loop (fone Bluetooth: play/pause bloqueado; 1 toque avança, 2 toques volta).
+  useMediaSessionPageTurner({
+    title: songTitle,
+    onCommand: handleHandsFreeCommand,
+  })
+
+  // 3. Controle Bluetooth (Gamepad API com mapeamento personalizável).
+  const handleLearnButton = useCallback((target: HandsFreeAction, buttonIndex: number) => {
+    setGamepadMapping((prev) => {
+      const next: GamepadMapping =
+        target === 'next'
+          ? {
+              nextButton: buttonIndex,
+              prevButton: prev.prevButton === buttonIndex ? null : prev.prevButton,
+            }
+          : {
+              nextButton: prev.nextButton === buttonIndex ? null : prev.nextButton,
+              prevButton: buttonIndex,
+            }
+      saveGamepadMapping(next)
+      return next
+    })
+    setLearningTarget(null)
+  }, [])
+
+  const { connected: gamepadConnected } = useGamepadPageTurner({
+    mapping: gamepadMapping,
+    learningTarget,
+    onLearnButton: handleLearnButton,
+    onCommand: handleHandsFreeCommand,
+  })
+
+  // 4. Comando de voz pt-BR (Web Speech API: "próximo" / "voltar"), nasce desligado.
+  const voiceListening = useVoicePageTurner({
+    enabled: voiceEnabled,
+    onCommand: handleHandsFreeCommand,
+    onError: (msg) => {
+      setVoiceEnabled(false)
+      showTransientNotice(msg)
+    },
+  })
+
+  const toggleVoice = useCallback(
+    (button: HTMLButtonElement) => {
+      button.blur()
+      if (voiceEnabled) {
+        setVoiceEnabled(false)
+        return
+      }
+      if (!getSpeechRecognitionConstructor()) {
+        showTransientNotice('Voz indisponível neste navegador')
+        return
+      }
+      setVoiceEnabled(true)
+    },
+    [showTransientNotice, voiceEnabled],
+  )
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return
@@ -333,9 +482,9 @@ export function ChordCardsReader({
       {/* Controles discretos no topo (sem cobrir a cifra) */}
       <div
         data-no-swipe="true"
-        className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-3 pt-2.5"
+        className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 px-3 pt-2.5"
       >
-        <div className="pointer-events-auto">
+        <div className="pointer-events-auto flex items-center gap-2">
           <ReaderModeToggle
             mode="cards"
             compact
@@ -344,17 +493,189 @@ export function ChordCardsReader({
               if (nextMode === 'standard') onSwitchToStandard()
             }}
           />
+          {pedalActive && (
+            <span
+              role="status"
+              aria-live="polite"
+              data-pedal-indicator="active"
+              data-pedal-source={lastPedalSource ?? 'keyboard'}
+              title={`Modo pedal ativo (${handsFreeSourceLabel(lastPedalSource ?? 'keyboard')})`}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium tracking-wide backdrop-blur-sm transition-colors',
+                pedalPulse
+                  ? 'border-[#d4f04a]/70 bg-[#d4f04a]/20 text-[#d4f04a]'
+                  : 'border-white/15 bg-black/50 text-white/75',
+              )}
+            >
+              <span
+                className={cn(
+                  'size-1.5 rounded-full bg-[#d4f04a]',
+                  pedalPulse && 'scale-125 transition-transform',
+                )}
+                aria-hidden="true"
+              />
+              <span>
+                {lastPedalSource && lastPedalSource !== 'keyboard'
+                  ? `Pedal · ${handsFreeSourceLabel(lastPedalSource)}`
+                  : 'Pedal'}
+              </span>
+            </span>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={onExit}
-          aria-label="Sair do leitor de cards"
-          title="Sair"
-          className="pointer-events-auto flex size-9 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white/80 backdrop-blur-sm transition-colors hover:bg-black/75 hover:text-white"
-        >
-          <X className="size-4" aria-hidden="true" />
-        </button>
+
+        <div className="pointer-events-auto flex items-center gap-1.5">
+          {gamepadConnected && (
+            <button
+              type="button"
+              data-gamepad-config-toggle
+              aria-expanded={gamepadMenuOpen}
+              aria-label="Configurar controle Bluetooth"
+              title="Configurar botões do controle Bluetooth"
+              onClick={(e) => {
+                e.currentTarget.blur()
+                setGamepadMenuOpen((open) => !open)
+                setLearningTarget(null)
+              }}
+              className={cn(
+                'flex size-9 items-center justify-center rounded-full border backdrop-blur-sm transition-colors',
+                gamepadMenuOpen
+                  ? 'border-[#d4f04a]/60 bg-[#d4f04a]/15 text-[#d4f04a]'
+                  : 'border-white/15 bg-black/50 text-white/75 hover:bg-black/75 hover:text-white',
+              )}
+            >
+              <Gamepad2 className="size-4" aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            data-voice-toggle
+            data-voice-active={voiceEnabled ? 'true' : 'false'}
+            aria-pressed={voiceEnabled}
+            aria-label={
+              voiceEnabled
+                ? 'Desativar comando de voz'
+                : 'Ativar comando de voz ("próximo" / "voltar")'
+            }
+            title={
+              voiceEnabled
+                ? 'Voz ligada ("próximo" / "voltar") — toque para desligar'
+                : 'Comando de voz (desligado)'
+            }
+            onClick={(e) => toggleVoice(e.currentTarget)}
+            className={cn(
+              'relative flex size-9 items-center justify-center rounded-full border backdrop-blur-sm transition-colors',
+              voiceEnabled
+                ? 'border-[#d4f04a]/65 bg-[#d4f04a]/15 text-[#d4f04a]'
+                : 'border-white/15 bg-black/50 text-white/65 hover:bg-black/75 hover:text-white',
+            )}
+          >
+            {voiceEnabled ? (
+              <Mic className="size-4" aria-hidden="true" />
+            ) : (
+              <MicOff className="size-4" aria-hidden="true" />
+            )}
+            {voiceEnabled && (
+              <span
+                data-voice-indicator={voiceListening ? 'listening' : 'starting'}
+                aria-hidden="true"
+                className="absolute -top-0.5 -right-0.5 flex size-2.5"
+              >
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#d4f04a] opacity-75" />
+                <span className="relative inline-flex size-2.5 rounded-full bg-[#d4f04a]" />
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur()
+              onExit()
+            }}
+            aria-label="Sair do leitor de cards"
+            title="Sair"
+            className="flex size-9 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white/80 backdrop-blur-sm transition-colors hover:bg-black/75 hover:text-white"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        </div>
       </div>
+
+      {/* Aviso discreto temporário (ex.: voz indisponível ou permissão negada) */}
+      {voiceNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-no-swipe="true"
+          className="pointer-events-none absolute inset-x-0 top-14 z-30 flex justify-center px-4"
+        >
+          <span className="rounded-full border border-white/15 bg-black/80 px-3 py-1 text-xs text-white/85 backdrop-blur-sm">
+            {voiceNotice}
+          </span>
+        </div>
+      )}
+
+      {/* Mini painel discreto para mapear botões do controle Bluetooth */}
+      {gamepadConnected && gamepadMenuOpen && (
+        <div
+          data-no-swipe="true"
+          data-gamepad-config-panel
+          className="absolute top-14 right-3 z-30 w-64 rounded-2xl border border-white/15 bg-[#12151c]/95 p-3 text-xs text-white/90 shadow-xl backdrop-blur-md"
+        >
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-semibold text-white">Controle Bluetooth</span>
+            <button
+              type="button"
+              onClick={() => {
+                setGamepadMapping(resetGamepadMapping())
+                setLearningTarget(null)
+              }}
+              className="text-[11px] text-white/60 underline-offset-2 hover:text-white hover:underline"
+            >
+              Padrão
+            </button>
+          </div>
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => setLearningTarget((t) => (t === 'next' ? null : 'next'))}
+              className={cn(
+                'flex items-center justify-between rounded-xl border px-3 py-2 text-left transition-colors',
+                learningTarget === 'next'
+                  ? 'border-[#d4f04a] bg-[#d4f04a]/15 text-[#d4f04a]'
+                  : 'border-white/10 bg-white/[0.04] text-white/85 hover:bg-white/[0.08]',
+              )}
+            >
+              <span>Avançar</span>
+              <span className="font-mono text-[11px]">
+                {learningTarget === 'next'
+                  ? 'Aperte um botão...'
+                  : gamepadMapping.nextButton !== null
+                    ? `Botão ${gamepadMapping.nextButton}`
+                    : 'A / R1 / →'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLearningTarget((t) => (t === 'prev' ? null : 'prev'))}
+              className={cn(
+                'flex items-center justify-between rounded-xl border px-3 py-2 text-left transition-colors',
+                learningTarget === 'prev'
+                  ? 'border-[#d4f04a] bg-[#d4f04a]/15 text-[#d4f04a]'
+                  : 'border-white/10 bg-white/[0.04] text-white/85 hover:bg-white/[0.08]',
+              )}
+            >
+              <span>Voltar</span>
+              <span className="font-mono text-[11px]">
+                {learningTarget === 'prev'
+                  ? 'Aperte um botão...'
+                  : gamepadMapping.prevButton !== null
+                    ? `Botão ${gamepadMapping.prevButton}`
+                    : 'B / L1 / ←'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Indicação visual discreta nas bordas de toque (20% esquerda volta, 20% direita avança) */}
       {canGoPrev && (
@@ -611,4 +932,264 @@ function useWakeLock(active: boolean) {
       void lock?.release().catch(() => undefined)
     }
   }, [active])
+}
+
+/**
+ * Assume os comandos do fone Bluetooth enquanto o leitor está aberto:
+ * - Play/pause fica bloqueado (áudio silencioso em loop);
+ * - 1 toque avança, 2 toques (janela ~350ms) volta;
+ * - nexttrack avança, previoustrack volta;
+ * - Ao sair do leitor, libera todos os handlers e o fone volta ao normal.
+ */
+function useMediaSessionPageTurner({
+  title,
+  onCommand,
+}: {
+  title: string
+  onCommand: (cmd: HandsFreeEvent) => void
+}) {
+  const onCommandRef = useRef(onCommand)
+  useEffect(() => {
+    onCommandRef.current = onCommand
+  }, [onCommand])
+
+  const controllerRef = useRef<ReturnType<typeof attachMediaSessionController> | null>(null)
+  const initialTitleRef = useRef(title)
+
+  useEffect(() => {
+    const controller = attachMediaSessionController({
+      title: initialTitleRef.current,
+      onCommand: (cmd) => onCommandRef.current(cmd),
+    })
+    controllerRef.current = controller
+    return () => {
+      controller.dispose()
+      controllerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    controllerRef.current?.updateTitle(title)
+  }, [title])
+}
+
+/**
+ * Lê botões de controles Bluetooth (Gamepad API) sem overhead quando nenhum controle está pareado.
+ */
+function useGamepadPageTurner({
+  mapping,
+  learningTarget,
+  onLearnButton,
+  onCommand,
+}: {
+  mapping: GamepadMapping
+  learningTarget: HandsFreeAction | null
+  onLearnButton: (target: HandsFreeAction, buttonIndex: number) => void
+  onCommand: (cmd: HandsFreeEvent) => void
+}) {
+  const [connected, setConnected] = useState(() => {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      return false
+    }
+    return Array.from(navigator.getGamepads()).some(Boolean)
+  })
+
+  const mappingRef = useRef(mapping)
+  const learningRef = useRef(learningTarget)
+  const onLearnRef = useRef(onLearnButton)
+  const onCommandRef = useRef(onCommand)
+
+  useEffect(() => {
+    mappingRef.current = mapping
+    learningRef.current = learningTarget
+    onLearnRef.current = onLearnButton
+    onCommandRef.current = onCommand
+  }, [mapping, learningTarget, onLearnButton, onCommand])
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof navigator.getGamepads !== 'function') return
+
+    const syncConnected = () => {
+      const hasAny = Array.from(navigator.getGamepads()).some(Boolean)
+      setConnected(hasAny)
+    }
+
+    syncConnected()
+    window.addEventListener('gamepadconnected', syncConnected)
+    window.addEventListener('gamepaddisconnected', syncConnected)
+    return () => {
+      window.removeEventListener('gamepadconnected', syncConnected)
+      window.removeEventListener('gamepaddisconnected', syncConnected)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!connected || typeof navigator.getGamepads !== 'function') return
+    let rafId = 0
+    const prevStates = new Map<number, boolean[]>()
+    let lastActionAt = 0
+
+    const poll = () => {
+      const pads = navigator.getGamepads()
+      for (const pad of pads) {
+        if (!pad) continue
+        const prev = prevStates.get(pad.index) ?? []
+        const { pressedNow, nextState } = detectGamepadEdgePresses(prev, pad.buttons)
+        prevStates.set(pad.index, nextState)
+
+        for (const btnIndex of pressedNow) {
+          const target = learningRef.current
+          if (target) {
+            onLearnRef.current(target, btnIndex)
+            break
+          }
+          const now = performance.now()
+          if (now - lastActionAt < 180) continue
+          const action = resolveGamepadButtonAction(btnIndex, mappingRef.current)
+          if (action) {
+            lastActionAt = now
+            onCommandRef.current({ action, source: 'gamepad' })
+            break
+          }
+        }
+      }
+      rafId = window.requestAnimationFrame(poll)
+    }
+
+    rafId = window.requestAnimationFrame(poll)
+    return () => {
+      window.cancelAnimationFrame(rafId)
+    }
+  }, [connected])
+
+  return { connected }
+}
+
+/**
+ * Comando de voz pt-BR via Web Speech API ("próximo" / "voltar").
+ * Nasce desligado; ao ligar, ouve continuamente com reinício silencioso após pausas.
+ */
+function useVoicePageTurner({
+  enabled,
+  onCommand,
+  onError,
+}: {
+  enabled: boolean
+  onCommand: (cmd: HandsFreeEvent) => void
+  onError: (message: string) => void
+}): boolean {
+  const [listening, setListening] = useState(false)
+  const onCommandRef = useRef(onCommand)
+  const onErrorRef = useRef(onError)
+
+  useEffect(() => {
+    onCommandRef.current = onCommand
+    onErrorRef.current = onError
+  }, [onCommand, onError])
+
+  useEffect(() => {
+    if (!enabled) return
+
+    const SpeechRecognitionCtor = getSpeechRecognitionConstructor()
+    if (!SpeechRecognitionCtor) {
+      onErrorRef.current('Voz indisponível neste navegador')
+      return
+    }
+
+    let cancelled = false
+    let recognition: SpeechRecognitionLike | null = null
+    let restartTimer: ReturnType<typeof setTimeout> | null = null
+    const handledResultIndexes = new Set<number>()
+    let lastDispatchedAt = 0
+
+    const startRecognition = () => {
+      if (cancelled) return
+      try {
+        const rec = new SpeechRecognitionCtor()
+        rec.lang = 'pt-BR'
+        rec.continuous = true
+        rec.interimResults = true
+        rec.maxAlternatives = 1
+
+        rec.onstart = () => {
+          if (!cancelled) setListening(true)
+        }
+
+        rec.onresult = (event) => {
+          if (cancelled) return
+          for (let i = event.resultIndex; i < event.results.length; i += 1) {
+            if (handledResultIndexes.has(i)) continue
+            const result = event.results[i]
+            const transcript = result?.[0]?.transcript ?? ''
+            const action = parseVoiceCommand(transcript)
+            if (!action) continue
+
+            const now = performance.now()
+            if (now - lastDispatchedAt < 700) continue
+
+            handledResultIndexes.add(i)
+            lastDispatchedAt = now
+            onCommandRef.current({ action, source: 'voice' })
+            break
+          }
+        }
+
+        rec.onerror = (event) => {
+          if (cancelled) return
+          if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+            cancelled = true
+            setListening(false)
+            onErrorRef.current('Permita o microfone para usar voz')
+          } else if (event.error === 'audio-capture') {
+            cancelled = true
+            setListening(false)
+            onErrorRef.current('Microfone indisponível')
+          }
+        }
+
+        rec.onend = () => {
+          if (cancelled) return
+          setListening(false)
+          handledResultIndexes.clear()
+          restartTimer = setTimeout(() => {
+            restartTimer = null
+            startRecognition()
+          }, 250)
+        }
+
+        recognition = rec
+        rec.start()
+      } catch {
+        if (!cancelled) {
+          setListening(false)
+          onErrorRef.current('Não foi possível iniciar o comando de voz')
+        }
+      }
+    }
+
+    startRecognition()
+
+    return () => {
+      cancelled = true
+      setListening(false)
+      if (restartTimer !== null) clearTimeout(restartTimer)
+      if (recognition) {
+        recognition.onresult = null
+        recognition.onerror = null
+        recognition.onend = null
+        recognition.onstart = null
+        try {
+          recognition.stop()
+        } catch {
+          try {
+            recognition.abort()
+          } catch {
+            // noop
+          }
+        }
+      }
+    }
+  }, [enabled])
+
+  return enabled && listening
 }

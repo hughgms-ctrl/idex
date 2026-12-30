@@ -1,0 +1,342 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  attachMediaSessionController,
+  createMediaTapAggregator,
+  createSilentWavBytes,
+  detectGamepadEdgePresses,
+  MEDIA_DOUBLE_TAP_WINDOW_MS,
+  parseVoiceCommand,
+  resolveGamepadButtonAction,
+  resolveHandsFreeKey,
+  type HandsFreeEvent,
+} from '@/features/songs/hands-free-controls'
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe('resolveHandsFreeKey (teclado e volume)', () => {
+  it('avança com ArrowRight, Space e PageDown', () => {
+    expect(resolveHandsFreeKey({ key: 'ArrowRight' })).toEqual({
+      action: 'next',
+      source: 'keyboard',
+    })
+    expect(resolveHandsFreeKey({ key: ' ', code: 'Space' })).toEqual({
+      action: 'next',
+      source: 'keyboard',
+    })
+    expect(resolveHandsFreeKey({ key: 'PageDown' })).toEqual({
+      action: 'next',
+      source: 'keyboard',
+    })
+  })
+
+  it('volta com ArrowLeft e PageUp', () => {
+    expect(resolveHandsFreeKey({ key: 'ArrowLeft' })).toEqual({
+      action: 'prev',
+      source: 'keyboard',
+    })
+    expect(resolveHandsFreeKey({ key: 'PageUp' })).toEqual({
+      action: 'prev',
+      source: 'keyboard',
+    })
+  })
+
+  it('captura teclas de volume quando entregues pelo navegador', () => {
+    expect(resolveHandsFreeKey({ key: 'AudioVolumeUp' })).toEqual({
+      action: 'next',
+      source: 'volume',
+    })
+    expect(resolveHandsFreeKey({ key: 'VolumeUp' })).toEqual({
+      action: 'next',
+      source: 'volume',
+    })
+    expect(resolveHandsFreeKey({ key: 'AudioVolumeDown' })).toEqual({
+      action: 'prev',
+      source: 'volume',
+    })
+    expect(resolveHandsFreeKey({ key: 'VolumeDown' })).toEqual({
+      action: 'prev',
+      source: 'volume',
+    })
+  })
+
+  it('ignora auto-repeat, atalhos com modificadores e campos de texto', () => {
+    expect(resolveHandsFreeKey({ key: 'ArrowRight', repeat: true })).toBeNull()
+    expect(resolveHandsFreeKey({ key: 'ArrowRight', ctrlKey: true })).toBeNull()
+    expect(resolveHandsFreeKey({ key: ' ', metaKey: true })).toBeNull()
+    expect(resolveHandsFreeKey({ key: 'PageDown', altKey: true })).toBeNull()
+    expect(
+      resolveHandsFreeKey({ key: ' ', target: { tagName: 'INPUT', isContentEditable: false } }),
+    ).toBeNull()
+    expect(
+      resolveHandsFreeKey({
+        key: 'ArrowRight',
+        target: { tagName: 'TEXTAREA', isContentEditable: false },
+      }),
+    ).toBeNull()
+    expect(
+      resolveHandsFreeKey({ key: ' ', target: { tagName: 'DIV', isContentEditable: true } }),
+    ).toBeNull()
+  })
+})
+
+describe('createMediaTapAggregator (regra do fone: 1 toque avança, 2 toques volta)', () => {
+  it('dispara avanço após ~350ms com 1 toque', () => {
+    vi.useFakeTimers()
+    const onNext = vi.fn()
+    const onPrev = vi.fn()
+    const agg = createMediaTapAggregator({ onNext, onPrev })
+
+    agg.tap()
+    vi.advanceTimersByTime(MEDIA_DOUBLE_TAP_WINDOW_MS - 1)
+    expect(onNext).not.toHaveBeenCalled()
+    expect(onPrev).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(1)
+    expect(onNext).toHaveBeenCalledTimes(1)
+    expect(onPrev).not.toHaveBeenCalled()
+  })
+
+  it('dispara voltar imediatamente com 2 toques dentro da janela de 350ms', () => {
+    vi.useFakeTimers()
+    const onNext = vi.fn()
+    const onPrev = vi.fn()
+    const agg = createMediaTapAggregator({ onNext, onPrev })
+
+    agg.tap()
+    vi.advanceTimersByTime(180)
+    agg.tap()
+
+    expect(onPrev).toHaveBeenCalledTimes(1)
+    expect(onNext).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(500)
+    expect(onNext).not.toHaveBeenCalled()
+  })
+
+  it('dispara nexttrack e previoustrack imediatamente e cancela tap pendente', () => {
+    vi.useFakeTimers()
+    const onNext = vi.fn()
+    const onPrev = vi.fn()
+    const agg = createMediaTapAggregator({ onNext, onPrev })
+
+    agg.tap()
+    agg.triggerNext()
+    expect(onNext).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(500)
+    expect(onNext).toHaveBeenCalledTimes(1)
+
+    agg.triggerPrev()
+    expect(onPrev).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancela tap pendente ao chamar clear()', () => {
+    vi.useFakeTimers()
+    const onNext = vi.fn()
+    const onPrev = vi.fn()
+    const agg = createMediaTapAggregator({ onNext, onPrev })
+
+    agg.tap()
+    agg.clear()
+    vi.advanceTimersByTime(500)
+    expect(onNext).not.toHaveBeenCalled()
+    expect(onPrev).not.toHaveBeenCalled()
+  })
+})
+
+describe('createSilentWavBytes', () => {
+  it('gera um WAV PCM 8-bit mono silencioso válido', () => {
+    const bytes = createSilentWavBytes(1, 8000)
+    expect(bytes.length).toBe(44 + 8000)
+    const header = String.fromCharCode(...bytes.slice(0, 4))
+    const wave = String.fromCharCode(...bytes.slice(8, 12))
+    expect(header).toBe('RIFF')
+    expect(wave).toBe('WAVE')
+    expect(bytes[44]).toBe(0x80)
+    expect(bytes[bytes.length - 1]).toBe(0x80)
+  })
+})
+
+describe('attachMediaSessionController', () => {
+  it('intercepta play/pause/nexttrack/previoustrack, mantém áudio silencioso e libera no dispose()', () => {
+    vi.useFakeTimers()
+    const handlers = new Map<string, MediaSessionActionHandler | null>()
+    const mediaSessionMock = {
+      metadata: null as unknown,
+      playbackState: 'none' as MediaSessionPlaybackState,
+      setActionHandler: vi.fn((action: string, handler: MediaSessionActionHandler | null) => {
+        handlers.set(action, handler)
+      }),
+    }
+
+    const playSpy = vi.fn(() => Promise.resolve())
+    const pauseSpy = vi.fn()
+    const loadSpy = vi.fn()
+    const audioListeners = new Map<string, () => void>()
+
+    class FakeAudio {
+      loop = false
+      preload = ''
+      muted = false
+      paused = true
+      src: string
+      constructor(src: string) {
+        this.src = src
+      }
+      setAttribute() {}
+      removeAttribute() {
+        this.src = ''
+      }
+      addEventListener(type: string, fn: () => void) {
+        audioListeners.set(type, fn)
+      }
+      removeEventListener(type: string) {
+        audioListeners.delete(type)
+      }
+      play() {
+        this.paused = false
+        return playSpy()
+      }
+      pause() {
+        this.paused = true
+        pauseSpy()
+      }
+      load() {
+        loadSpy()
+      }
+    }
+
+    const revokeSpy = vi.fn()
+    const prevWindow = globalThis.window
+    const prevNavigator = globalThis.navigator
+    const prevAudio = globalThis.Audio
+    const prevCreateObjectURL = URL.createObjectURL
+    const prevRevokeObjectURL = URL.revokeObjectURL
+
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+    })
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { mediaSession: mediaSessionMock },
+    })
+    Object.defineProperty(globalThis, 'Audio', {
+      configurable: true,
+      value: FakeAudio,
+    })
+    URL.createObjectURL = vi.fn(() => 'blob:silent-wav')
+    URL.revokeObjectURL = revokeSpy
+
+    try {
+      const received: HandsFreeEvent[] = []
+      const controller = attachMediaSessionController({
+        title: 'Isaías 9',
+        onCommand: (cmd) => received.push(cmd),
+      })
+
+      expect(playSpy).toHaveBeenCalledTimes(1)
+      expect(mediaSessionMock.playbackState).toBe('playing')
+      expect(handlers.get('play')).toBeTypeOf('function')
+      expect(handlers.get('pause')).toBeTypeOf('function')
+      expect(handlers.get('nexttrack')).toBeTypeOf('function')
+      expect(handlers.get('previoustrack')).toBeTypeOf('function')
+
+      // 1 toque no botão do fone (pause) -> avança após 350ms, mantendo playbackState = 'playing'
+      handlers.get('pause')?.({ action: 'pause' })
+      expect(mediaSessionMock.playbackState).toBe('playing')
+      vi.advanceTimersByTime(MEDIA_DOUBLE_TAP_WINDOW_MS)
+      expect(received).toEqual([{ action: 'next', source: 'media' }])
+
+      // 2 toques rápidos (pause + play) -> volta imediatamente
+      handlers.get('pause')?.({ action: 'pause' })
+      vi.advanceTimersByTime(150)
+      handlers.get('play')?.({ action: 'play' })
+      expect(received).toEqual([
+        { action: 'next', source: 'media' },
+        { action: 'prev', source: 'media' },
+      ])
+
+      // nexttrack / previoustrack
+      handlers.get('nexttrack')?.({ action: 'nexttrack' })
+      handlers.get('previoustrack')?.({ action: 'previoustrack' })
+      expect(received.slice(2)).toEqual([
+        { action: 'next', source: 'media' },
+        { action: 'prev', source: 'media' },
+      ])
+
+      // Ao sair do leitor, libera todos os handlers e para o áudio silencioso
+      controller.dispose()
+      expect(handlers.get('play')).toBeNull()
+      expect(handlers.get('pause')).toBeNull()
+      expect(handlers.get('nexttrack')).toBeNull()
+      expect(handlers.get('previoustrack')).toBeNull()
+      expect(mediaSessionMock.playbackState).toBe('none')
+      expect(mediaSessionMock.metadata).toBeNull()
+      expect(pauseSpy).toHaveBeenCalledTimes(1)
+      expect(revokeSpy).toHaveBeenCalledWith('blob:silent-wav')
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow })
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNavigator })
+      Object.defineProperty(globalThis, 'Audio', { configurable: true, value: prevAudio })
+      URL.createObjectURL = prevCreateObjectURL
+      URL.revokeObjectURL = prevRevokeObjectURL
+    }
+  })
+})
+
+describe('gamepad (controle Bluetooth)', () => {
+  it('detecta apenas borda de subida (inclusive gatilhos analógicos)', () => {
+    const first = detectGamepadEdgePresses(
+      [],
+      [{ pressed: true }, { pressed: false, value: 0.8 }, { pressed: false, value: 0.1 }],
+    )
+    expect(first.pressedNow).toEqual([0, 1])
+    expect(first.nextState).toEqual([true, true, false])
+
+    // Segurar o mesmo botão não dispara novamente
+    const held = detectGamepadEdgePresses(first.nextState, [
+      { pressed: true },
+      { pressed: false, value: 0.9 },
+      { pressed: true },
+    ])
+    expect(held.pressedNow).toEqual([2])
+  })
+
+  it('usa botões padrão e respeita remapeamento personalizado', () => {
+    const defaultMap = { nextButton: null, prevButton: null }
+    expect(resolveGamepadButtonAction(0, defaultMap)).toBe('next')
+    expect(resolveGamepadButtonAction(5, defaultMap)).toBe('next')
+    expect(resolveGamepadButtonAction(1, defaultMap)).toBe('prev')
+    expect(resolveGamepadButtonAction(4, defaultMap)).toBe('prev')
+    expect(resolveGamepadButtonAction(9, defaultMap)).toBeNull()
+
+    const customMap = { nextButton: 9, prevButton: 8 }
+    expect(resolveGamepadButtonAction(9, customMap)).toBe('next')
+    expect(resolveGamepadButtonAction(8, customMap)).toBe('prev')
+    expect(resolveGamepadButtonAction(0, customMap)).toBeNull()
+  })
+})
+
+describe('parseVoiceCommand (Web Speech API pt-BR)', () => {
+  it('reconhece "próximo" e "voltar" com e sem acento', () => {
+    expect(parseVoiceCommand('próximo')).toBe('next')
+    expect(parseVoiceCommand('Proximo')).toBe('next')
+    expect(parseVoiceCommand('vai próximo card')).toBe('next')
+    expect(parseVoiceCommand('voltar')).toBe('prev')
+    expect(parseVoiceCommand('Volta!')).toBe('prev')
+  })
+
+  it('ignora frases comuns sem comando e prioriza o último comando falado', () => {
+    expect(parseVoiceCommand('aleluia santo é o Senhor')).toBeNull()
+    expect(parseVoiceCommand('próximo não voltar')).toBe('prev')
+    expect(parseVoiceCommand('')).toBeNull()
+  })
+})
