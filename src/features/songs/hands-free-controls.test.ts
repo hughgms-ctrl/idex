@@ -2,9 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   attachMediaSessionController,
+  computePageTurnStep,
   createMediaTapAggregator,
   createSilentWavBytes,
   detectGamepadEdgePresses,
+  isAtPageBottom,
+  isAtPageTop,
   MEDIA_DOUBLE_TAP_WINDOW_MS,
   parseVoiceCommand,
   resolveGamepadButtonAction,
@@ -374,5 +377,24 @@ describe('parseVoiceCommand (Web Speech API pt-BR)', () => {
     expect(parseVoiceCommand('aleluia santo é o Senhor')).toBeNull()
     expect(parseVoiceCommand('próximo não voltar')).toBe('prev')
     expect(parseVoiceCommand('')).toBeNull()
+  })
+})
+
+describe('computePageTurnStep (modo Padrão tela inteira)', () => {
+  it('calcula 90% da área útil descontando a barra sticky do topo', () => {
+    expect(computePageTurnStep(800, 60)).toBe(666)
+    expect(computePageTurnStep(900, 0)).toBe(810)
+    // Garante passo mínimo seguro mesmo em telas muito baixas
+    expect(computePageTurnStep(200, 150)).toBe(108)
+  })
+
+  it('detecta topo e fim da página para trocar de música no setlist', () => {
+    expect(isAtPageTop(0)).toBe(true)
+    expect(isAtPageTop(20)).toBe(true)
+    expect(isAtPageTop(100)).toBe(false)
+
+    expect(isAtPageBottom(1200, 800, 2000)).toBe(true)
+    expect(isAtPageBottom(1180, 800, 2000)).toBe(true)
+    expect(isAtPageBottom(500, 800, 2000)).toBe(false)
   })
 })

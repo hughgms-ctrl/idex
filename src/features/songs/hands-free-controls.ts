@@ -642,3 +642,28 @@ export function getSpeechRecognitionConstructor(): SpeechRecognitionConstructorL
   }
   return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null
 }
+
+/**
+ * Calcula o deslocamento vertical (em px) para virar uma "tela inteira" no modo Padrão,
+ * descontando a barra sticky do topo e mantendo ~10% de sobreposição (~1-2 linhas) para
+ * o músico não perder o ponto de leitura.
+ */
+export function computePageTurnStep(viewportHeight: number, stickyHeaderHeight = 0): number {
+  const usable = Math.max(120, viewportHeight - Math.max(0, stickyHeaderHeight))
+  return Math.round(usable * 0.9)
+}
+
+/** Indica se a janela já está no final da página (com tolerância em px para arredondamentos). */
+export function isAtPageBottom(
+  scrollY: number,
+  viewportHeight: number,
+  scrollHeight: number,
+  threshold = 24,
+): boolean {
+  return scrollY + viewportHeight >= scrollHeight - threshold
+}
+
+/** Indica se a janela já está no topo da página (com tolerância em px). */
+export function isAtPageTop(scrollY: number, threshold = 24): boolean {
+  return scrollY <= threshold
+}

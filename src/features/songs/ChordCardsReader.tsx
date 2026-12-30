@@ -138,6 +138,7 @@ export function ReaderModeToggle({
  * - Wake Lock API + atalhos de teclado no computador.
  */
 export function ChordCardsReader({
+  songId,
   deck,
   songTitle,
   currentKey,
@@ -147,8 +148,10 @@ export function ChordCardsReader({
   onExit,
   onOpenNextCards,
   onOpenNextStandard,
+  onOpenPrevSong,
   onBackToList,
 }: {
+  songId?: string
   deck: ChordCardsDeck
   songTitle: string
   currentKey: string
@@ -158,11 +161,17 @@ export function ChordCardsReader({
   onExit: () => void
   onOpenNextCards: () => void
   onOpenNextStandard: () => void
+  onOpenPrevSong?: () => void
   onBackToList: () => void
 }) {
   const totalCards = deck.cards.length
   const finalIndex = totalCards
+  const [trackedSongId, setTrackedSongId] = useState(songId)
   const [index, setIndex] = useState(0)
+  if (songId !== trackedSongId) {
+    setTrackedSongId(songId)
+    setIndex(0)
+  }
   const containerRef = useRef<HTMLDivElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
   const gestureRef = useRef<{
@@ -173,8 +182,8 @@ export function ChordCardsReader({
   } | null>(null)
 
   const canSwipePastEnd = Boolean(nextSong && nextSong.hasCards)
-  const canGoPrev = index > 0
-  const canGoNext = index < finalIndex || canSwipePastEnd
+  const canGoPrev = index > 0 || Boolean(onOpenPrevSong)
+  const canGoNext = index < finalIndex || Boolean(nextSong)
 
   useWakeLock(true)
 
@@ -200,14 +209,20 @@ export function ChordCardsReader({
   const goNext = useCallback(() => {
     if (index < finalIndex) {
       setIndex((i) => Math.min(finalIndex, i + 1))
-    } else if (canSwipePastEnd) {
+    } else if (nextSong?.hasCards) {
       onOpenNextCards()
+    } else if (nextSong) {
+      onOpenNextStandard()
     }
-  }, [index, finalIndex, canSwipePastEnd, onOpenNextCards])
+  }, [index, finalIndex, nextSong, onOpenNextCards, onOpenNextStandard])
 
   const goPrev = useCallback(() => {
-    if (index > 0) setIndex((i) => Math.max(0, i - 1))
-  }, [index])
+    if (index > 0) {
+      setIndex((i) => Math.max(0, i - 1))
+    } else if (onOpenPrevSong) {
+      onOpenPrevSong()
+    }
+  }, [index, onOpenPrevSong])
 
   // Estado do modo pedal / controle sem fio (ativa ao receber o primeiro comando sem toque).
   const [pedalActive, setPedalActive] = useState(false)

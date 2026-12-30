@@ -27,6 +27,7 @@ import {
 } from '@/features/songs/ChordCardsReader'
 import { ChordSheet } from '@/features/songs/ChordSheet'
 import { SongCardsDialog } from '@/features/songs/SongCardsManager'
+import { StandardHandsFreePageTurner } from '@/features/songs/StandardHandsFreePageTurner'
 import { beatsPerBar } from '@/features/songs/audio-math'
 import {
   hasChordCards,
@@ -121,10 +122,11 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
   const [speedIdx, setSpeedIdx] = useState(0)
   const [collapsed, setCollapsed] = useState(true)
   const [columns, setColumns] = useState<1 | 2 | 3>(1)
+  const stickyBarRef = useRef<HTMLDivElement>(null)
   useAutoScroll(scrolling, SPEEDS[speedIdx] ?? 12, () => setScrolling(false))
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
-  }, [])
+  }, [songId])
   const files = useSongFiles(songId)
   const engine = useAudioEngine()
   const multitrack = useMultitrack(songId)
@@ -208,6 +210,7 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
   const currentSetlistItem = index >= 0 ? items[index] : undefined
   const currentSingerName =
     currentSetlistItem?.ministry_members?.profiles?.full_name?.trim() || null
+  const prev = index > 0 ? items[index - 1] : undefined
   const next = index >= 0 ? items[index + 1] : undefined
   const event = setlist.data ? { id: setlist.data.event_id } : null
 
@@ -223,6 +226,11 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
 
   const rawDeck = readChordCards(s.cards_data)
   const listHref = eventId ? `/repertorio/culto/${eventId}` : '/repertorio'
+  const prevSongUrl =
+    prev && event
+      ? `/repertorio/${prev.song_id}?culto=${event.id}${prev.key ? `&tom=${encodeURIComponent(prev.key)}` : ''}`
+      : null
+  const prevSongHasCards = Boolean(prev?.songs && hasChordCards(prev.songs.cards_data))
   const nextSongUrl =
     next && event
       ? `/repertorio/${next.song_id}?culto=${event.id}${next.key ? `&tom=${encodeURIComponent(next.key)}` : ''}`
@@ -250,6 +258,7 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
     return (
       <>
         <ChordCardsReader
+          songId={s.id}
           deck={transposedDeck}
           songTitle={s.title}
           currentKey={cardKey}
@@ -264,6 +273,14 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
             setReaderMode(user.id, 'standard')
             if (nextSongUrl) navigate(nextSongUrl, { replace: true })
           }}
+          onOpenPrevSong={
+            prevSongUrl
+              ? () => {
+                  if (!prevSongHasCards) setReaderMode(user.id, 'standard')
+                  navigate(prevSongUrl, { replace: true })
+                }
+              : undefined
+          }
           onBackToList={() => navigate(listHref)}
         />
         {canEditSong && (
@@ -337,6 +354,7 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
       ) : (
         <>
           <div
+            ref={stickyBarRef}
             className={cn(
               'bg-background sticky top-0 z-10 border-b',
               collapsed
@@ -344,6 +362,12 @@ function SongView({ songId, targetKey }: { songId: string; targetKey: string | n
                 : 'flex max-h-[85dvh] flex-wrap items-center gap-2 overflow-y-auto px-5 pt-2 pb-3',
             )}
           >
+            <StandardHandsFreePageTurner
+              songTitle={s.title}
+              stickyBarRef={stickyBarRef}
+              onNextSong={nextSongUrl ? () => navigate(nextSongUrl, { replace: true }) : undefined}
+              onPrevSong={prevSongUrl ? () => navigate(prevSongUrl, { replace: true }) : undefined}
+            />
             {multitrackOn && (
               <div className={collapsed ? 'flex min-w-0 flex-1' : 'mb-1 w-full'}>
                 <MultitrackBar
