@@ -126,13 +126,13 @@ const chordSlotSchema = z.object({
   chord: z
     .string()
     .trim()
-    .min(1, 'Informe o acorde.')
     .max(32, 'Acorde muito longo.')
     .superRefine((c, ctx) => {
+      if (c === '') return
       if (!isChordToken(c)) {
         ctx.addIssue({
           code: 'custom',
-          message: `Acorde inválido: "${c}". Use notação padrão (ex.: C, G/B, Am7, F#m7(b5), A4(6)).`,
+          message: `Acorde inválido: "${c}". Use notação padrão (ex.: C, G/B, Am7, F#m7(b5), A4(6)) ou "" para compasso vazio.`,
         })
       }
     }),
@@ -340,7 +340,7 @@ export function transposeChordCardsDeck(
         ...bar,
         chords: bar.chords.map((slot) => ({
           ...slot,
-          chord: transposeChord(slot.chord, semitones, accidentals),
+          chord: slot.chord ? transposeChord(slot.chord, semitones, accidentals) : '',
         })),
       })),
     })),

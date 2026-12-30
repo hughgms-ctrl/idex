@@ -278,7 +278,7 @@ describe('chord-cards (schemaVersion 1)', () => {
     })
   })
 
-  it('aceita mark por compasso, preserva na transposição e destaca só o compasso marcado', async () => {
+  it('aceita compasso vazio (chord: "") e mark por compasso, preserva na transposição e renderiza corretamente', async () => {
     const parsed = parseChordCardsData({
       schemaVersion: 1,
       song: {
@@ -298,8 +298,8 @@ describe('chord-cards (schemaVersion 1)', () => {
           rows: [
             {
               bars: [
-                { chords: [{ chord: 'D', beats: 4 }] },
-                { chords: [{ chord: 'D7M', beats: 4 }] },
+                { chords: [{ chord: '', beats: 4 }] },
+                { chords: [{ chord: '   ', beats: 4 }] },
               ],
             },
             {
@@ -326,21 +326,26 @@ describe('chord-cards (schemaVersion 1)', () => {
     expect(parsed.ok).toBe(true)
     if (!parsed.ok) return
 
+    expect(parsed.data.cards[0]!.rows[0]!.bars[0]!.chords[0]!.chord).toBe('')
+    expect(parsed.data.cards[0]!.rows[0]!.bars[1]!.chords[0]!.chord).toBe('')
+
     const barMarked = parsed.data.cards[0]!.rows[1]!.bars[0]!
     const barNormal = parsed.data.cards[0]!.rows[1]!.bars[1]!
     expect(barMarked.mark).toBe('ENTRA AQUI')
     expect(barNormal.mark).toBeUndefined()
 
-    // Transposição de D para G (+5): A–G vira D–C e a marca acompanha o compasso
+    // Transposição de D para G (+5): vazios continuam "", A–G vira D–C e a marca acompanha o compasso
     const inG = transposeChordCardsDeck(parsed.data, semitonesForDeck('D', 'G'), 'auto')
     expect(inG.currentKey).toBe('G')
+    expect(inG.deck.cards[0]!.rows[0]!.bars[0]!.chords[0]!.chord).toBe('')
+    expect(inG.deck.cards[0]!.rows[0]!.bars[1]!.chords[0]!.chord).toBe('')
     const markedInG = inG.deck.cards[0]!.rows[1]!.bars[0]!
     const normalInG = inG.deck.cards[0]!.rows[1]!.bars[1]!
     expect(markedInG.chords.map((c) => c.chord)).toEqual(['D', 'C'])
     expect(markedInG.mark).toBe('ENTRA AQUI')
     expect(normalInG.mark).toBeUndefined()
 
-    // Renderização do canvas: só 1 compasso destacado com selo e borda verde-limão
+    // Renderização do canvas: 2 compassos vazios só com tracinhos, 1 compasso destacado com selo
     const { createElement } = await import('react')
     const { renderToStaticMarkup } = await import('react-dom/server')
     const { ChordCardCanvas } = await import('@/features/songs/ChordCardCanvas')
@@ -354,8 +359,10 @@ describe('chord-cards (schemaVersion 1)', () => {
         totalCards: 13,
       }),
     )
+    expect(html.match(/data-bar-empty="true"/g)).toHaveLength(2)
     expect(html.match(/data-bar-marked="true"/g)).toHaveLength(1)
     expect(html.match(/data-bar-mark="ENTRA AQUI"/g)).toHaveLength(1)
+    expect(html.match(/data-card-chord=/g)).toHaveLength(4)
     expect(html).toContain('ENTRA AQUI')
     expect(html).toContain('#d4f04a')
   })

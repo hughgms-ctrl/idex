@@ -444,7 +444,8 @@ export function ChordCardCanvas({
 
 function BarCell({ bar, hasRightBorder }: { bar: ChordCardBar; hasRightBorder: boolean }) {
   const mark = bar.mark?.trim() || undefined
-  const maxChordLen = Math.max(...bar.chords.map((c) => c.chord.length))
+  const hasAnyChord = bar.chords.some((c) => c.chord.trim() !== '')
+  const maxChordLen = Math.max(0, ...bar.chords.map((c) => c.chord.length))
   const chordSizeCqw =
     bar.chords.length > 1
       ? maxChordLen >= 6
@@ -459,6 +460,7 @@ function BarCell({ bar, hasRightBorder }: { bar: ChordCardBar; hasRightBorder: b
   return (
     <div
       data-bar-marked={mark ? 'true' : undefined}
+      data-bar-empty={!hasAnyChord ? 'true' : undefined}
       className={cn(
         'relative flex flex-col justify-center',
         hasRightBorder && 'border-r border-white/15',
@@ -490,46 +492,55 @@ function BarCell({ bar, hasRightBorder }: { bar: ChordCardBar; hasRightBorder: b
         </span>
       )}
       <div className="flex w-full flex-nowrap items-start" style={{ gap: '2cqw' }}>
-        {bar.chords.map((slot, si) => (
-          <div key={si} className="flex min-w-0 flex-col" style={{ flex: `${slot.beats} 1 0%` }}>
-            <span
-              data-card-chord={slot.chord}
-              className="font-mono font-extrabold tracking-tight whitespace-nowrap text-[#d4f04a]"
-              style={{
-                fontSize: `calc(${chordSizeCqw}cqw * var(--card-density))`,
-                lineHeight: 1.06,
-              }}
-            >
-              {slot.chord}
-            </span>
-            <div
-              className="flex flex-nowrap items-center font-mono font-medium whitespace-nowrap text-white/55"
-              style={{
-                fontSize: `calc(4.5cqw * var(--card-density))`,
-                lineHeight: 1.05,
-                gap: `calc(1.9cqw * var(--card-density))`,
-                marginTop: `calc(0.8cqw * var(--card-density))`,
-              }}
-              aria-label={`${slot.beats} ${slot.beats === 1 ? 'tempo' : 'tempos'}`}
-            >
-              {Array.from({ length: slot.beats }, (_, beatIdx) => (
-                <span key={beatIdx}>/</span>
-              ))}
-            </div>
-            {slot.lyric && (
-              <p
-                data-bar-lyric
-                className="mt-[1.1cqw] line-clamp-2 font-medium text-[#f5f5f0]"
+        {bar.chords.map((slot, si) => {
+          const isEmpty = slot.chord.trim() === ''
+          return (
+            <div key={si} className="flex min-w-0 flex-col" style={{ flex: `${slot.beats} 1 0%` }}>
+              {hasAnyChord && (
+                <span
+                  data-card-chord={isEmpty ? undefined : slot.chord}
+                  aria-hidden={isEmpty || undefined}
+                  className={cn(
+                    'font-mono font-extrabold tracking-tight whitespace-nowrap text-[#d4f04a]',
+                    isEmpty && 'invisible',
+                  )}
+                  style={{
+                    fontSize: `calc(${chordSizeCqw}cqw * var(--card-density))`,
+                    lineHeight: 1.06,
+                  }}
+                >
+                  {isEmpty ? '\u00A0' : slot.chord}
+                </span>
+              )}
+              <div
+                className="flex flex-nowrap items-center font-mono font-medium whitespace-nowrap text-white/55"
                 style={{
-                  fontSize: `calc(4cqw * var(--card-density))`,
-                  lineHeight: 1.18,
+                  fontSize: `calc(4.5cqw * var(--card-density))`,
+                  lineHeight: 1.05,
+                  gap: `calc(1.9cqw * var(--card-density))`,
+                  marginTop: hasAnyChord ? `calc(0.8cqw * var(--card-density))` : 0,
                 }}
+                aria-label={`${slot.beats} ${slot.beats === 1 ? 'tempo' : 'tempos'}`}
               >
-                {slot.lyric}
-              </p>
-            )}
-          </div>
-        ))}
+                {Array.from({ length: slot.beats }, (_, beatIdx) => (
+                  <span key={beatIdx}>/</span>
+                ))}
+              </div>
+              {slot.lyric && (
+                <p
+                  data-bar-lyric
+                  className="mt-[1.1cqw] line-clamp-2 font-medium text-[#f5f5f0]"
+                  style={{
+                    fontSize: `calc(4cqw * var(--card-density))`,
+                    lineHeight: 1.18,
+                  }}
+                >
+                  {slot.lyric}
+                </p>
+              )}
+            </div>
+          )
+        })}
       </div>
 
       {bar.lyric && (
