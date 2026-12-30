@@ -14,6 +14,7 @@ import {
   ChevronRight,
   FileText,
   Gamepad2,
+  Headphones,
   Layers,
   ListMusic,
   Mic,
@@ -39,6 +40,7 @@ import {
   type HandsFreeAction,
   type HandsFreeEvent,
   type HandsFreeSource,
+  type MediaSessionStatus,
   type SpeechRecognitionLike,
 } from '@/features/songs/hands-free-controls'
 import { type ReaderMode } from '@/features/songs/reader-mode'
@@ -295,8 +297,8 @@ export function ChordCardsReader({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [gamepadMenuOpen, handleHandsFreeCommand, onExit])
 
-  // 2. Media Session API + áudio silencioso em loop (fone Bluetooth: play/pause bloqueado; 1 toque avança, 2 toques volta).
-  useMediaSessionPageTurner({
+  // 2. Media Session API + áudio sub-audível em loop (fone Bluetooth: play/pause bloqueado; 1 toque avança, 2 toques volta).
+  const { status: mediaStatus, activate: activateMediaSession } = useMediaSessionPageTurner({
     title: songTitle,
     onCommand: handleHandsFreeCommand,
   })
@@ -493,6 +495,21 @@ export function ChordCardsReader({
               if (nextMode === 'standard') onSwitchToStandard()
             }}
           />
+          {mediaStatus === 'needs-gesture' && (
+            <button
+              type="button"
+              data-headset-activate
+              onClick={(e) => {
+                e.currentTarget.blur()
+                activateMediaSession()
+              }}
+              title="Toque uma vez para o IDEx assumir o botão do fone Bluetooth"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#d4f04a]/45 bg-[#d4f04a]/12 px-2.5 py-1 text-[11px] font-medium text-[#d4f04a] backdrop-blur-sm transition-colors hover:bg-[#d4f04a]/20"
+            >
+              <Headphones className="size-3" aria-hidden="true" />
+              <span>Ativar fone</span>
+            </button>
+          )}
           {pedalActive && (
             <span
               role="status"
@@ -947,7 +964,8 @@ function useMediaSessionPageTurner({
 }: {
   title: string
   onCommand: (cmd: HandsFreeEvent) => void
-}) {
+}): { status: MediaSessionStatus | null; activate: () => void } {
+  const [status, setStatus] = useState<MediaSessionStatus | null>(null)
   const onCommandRef = useRef(onCommand)
   useEffect(() => {
     onCommandRef.current = onCommand
@@ -960,6 +978,7 @@ function useMediaSessionPageTurner({
     const controller = attachMediaSessionController({
       title: initialTitleRef.current,
       onCommand: (cmd) => onCommandRef.current(cmd),
+      onStatusChange: (nextStatus) => setStatus(nextStatus),
     })
     controllerRef.current = controller
     return () => {
@@ -971,6 +990,12 @@ function useMediaSessionPageTurner({
   useEffect(() => {
     controllerRef.current?.updateTitle(title)
   }, [title])
+
+  const activate = useCallback(() => {
+    controllerRef.current?.activate()
+  }, [])
+
+  return { status, activate }
 }
 
 /**

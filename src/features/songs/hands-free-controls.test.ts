@@ -149,25 +149,36 @@ describe('createMediaTapAggregator (regra do fone: 1 toque avança, 2 toques vol
 })
 
 describe('createSilentWavBytes', () => {
-  it('gera um WAV PCM 8-bit mono silencioso válido', () => {
-    const bytes = createSilentWavBytes(1, 8000)
-    expect(bytes.length).toBe(44 + 8000)
+  it('gera um WAV PCM 16-bit mono sub-audível (não-zero) válido para manter AudioFocus', () => {
+    const bytes = createSilentWavBytes(10, 8000)
+    expect(bytes.length).toBe(44 + 10 * 8000 * 2)
     const header = String.fromCharCode(...bytes.slice(0, 4))
     const wave = String.fromCharCode(...bytes.slice(8, 12))
     expect(header).toBe('RIFF')
     expect(wave).toBe('WAVE')
-    expect(bytes[44]).toBe(0x80)
-    expect(bytes[bytes.length - 1]).toBe(0x80)
+
+    // Garante que há amostras não-zero (para o Chromium não descartar o AudioFocus)
+    // e que a amplitude máxima permanece sub-audível (<= 2 em 32767 ≈ -84 dBFS).
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    let maxAbs = 0
+    for (let i = 0; i < 400; i += 1) {
+      const sample = Math.abs(view.getInt16(44 + i * 2, true))
+      if (sample > maxAbs) maxAbs = sample
+    }
+    expect(maxAbs).toBeGreaterThan(0)
+    expect(maxAbs).toBeLessThanOrEqual(2)
   })
 })
 
 describe('attachMediaSessionController', () => {
-  it('intercepta play/pause/nexttrack/previoustrack, mantém áudio silencioso e libera no dispose()', () => {
+  it('intercepta play/pause/stop/nexttrack/previoustrack/seek, mantém áudio e libera no dispose()', () => {
     vi.useFakeTimers()
     const handlers = new Map<string, MediaSessionActionHandler | null>()
+    const setPositionStateSpy = vi.fn()
     const mediaSessionMock = {
       metadata: null as unknown,
       playbackState: 'none' as MediaSessionPlaybackState,
+      setPositionState: setPositionStateSpy,
       setActionHandler: vi.fn((action: string, handler: MediaSessionActionHandler | null) => {
         handlers.set(action, handler)
       }),
@@ -182,7 +193,9 @@ describe('attachMediaSessionController', () => {
       loop = false
       preload = ''
       muted = false
+      volume = 1
       paused = true
+      style: Record<string, string> = {}
       src: string
       constructor(src: string) {
         this.src = src
@@ -208,6 +221,7 @@ describe('attachMediaSessionController', () => {
       load() {
         loadSpy()
       }
+      remove() {}
     }
 
     const revokeSpy = vi.fn()
@@ -244,10 +258,14 @@ describe('attachMediaSessionController', () => {
 
       expect(playSpy).toHaveBeenCalledTimes(1)
       expect(mediaSessionMock.playbackState).toBe('playing')
+      expect(setPositionStateSpy).toHaveBeenCalled()
       expect(handlers.get('play')).toBeTypeOf('function')
       expect(handlers.get('pause')).toBeTypeOf('function')
+      expect(handlers.get('stop')).toBeTypeOf('function')
       expect(handlers.get('nexttrack')).toBeTypeOf('function')
       expect(handlers.get('previoustrack')).toBeTypeOf('function')
+      expect(handlers.get('seekforward')).toBeTypeOf('function')
+      expect(handlers.get('seekbackward')).toBeTypeOf('function')
 
       // 1 toque no botão do fone (pause) -> avança após 350ms, mantendo playbackState = 'playing'
       handlers.get('pause')?.({ action: 'pause' })
@@ -264,10 +282,14 @@ describe('attachMediaSessionController', () => {
         { action: 'prev', source: 'media' },
       ])
 
-      // nexttrack / previoustrack
+      // nexttrack / previoustrack / seekforward / seekbackward
       handlers.get('nexttrack')?.({ action: 'nexttrack' })
       handlers.get('previoustrack')?.({ action: 'previoustrack' })
+      handlers.get('seekforward')?.({ action: 'seekforward' })
+      handlers.get('seekbackward')?.({ action: 'seekbackward' })
       expect(received.slice(2)).toEqual([
+        { action: 'next', source: 'media' },
+        { action: 'prev', source: 'media' },
         { action: 'next', source: 'media' },
         { action: 'prev', source: 'media' },
       ])
@@ -276,8 +298,11 @@ describe('attachMediaSessionController', () => {
       controller.dispose()
       expect(handlers.get('play')).toBeNull()
       expect(handlers.get('pause')).toBeNull()
+      expect(handlers.get('stop')).toBeNull()
       expect(handlers.get('nexttrack')).toBeNull()
       expect(handlers.get('previoustrack')).toBeNull()
+      expect(handlers.get('seekforward')).toBeNull()
+      expect(handlers.get('seekbackward')).toBeNull()
       expect(mediaSessionMock.playbackState).toBe('none')
       expect(mediaSessionMock.metadata).toBeNull()
       expect(pauseSpy).toHaveBeenCalledTimes(1)

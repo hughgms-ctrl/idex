@@ -149,13 +149,19 @@ export function createMediaTapAggregator({
 }
 
 /**
- * Gera os bytes de um WAV PCM 8-bit mono de 1 segundo em silêncio absoluto (amostras = 0x80).
- * Usado para manter o foco de mídia ativo no Android/navegador sem usar `muted = true`
- * (que impede a entrega dos comandos do fone Bluetooth à página).
+ * Gera os bytes de um WAV PCM 16-bit mono com duração longa (padrão 10s) e amplitude
+ * sub-audível (±2 em 32767 ≈ -84 dBFS).
+ *
+ * Por que não usar silêncio digital absoluto (0) nem 1s curto:
+ * O Chromium/Android detecta streams 100% zerados ou curtos demais (< 5s) como "silenciosos"
+ * e NÃO requisita AUDIOFOCUS_GAIN do sistema — deixando o botão do fone Bluetooth cair
+ * no último app nativo de mídia (ex.: player de podcast/Spotify). Com 10s e ±2 LSB,
+ * continua inaudível no fone, mas o Android entrega a Media Session à página.
  */
-export function createSilentWavBytes(durationSeconds = 1, sampleRate = 8000): Uint8Array {
+export function createSilentWavBytes(durationSeconds = 10, sampleRate = 8000): Uint8Array {
   const numSamples = Math.max(1, Math.floor(durationSeconds * sampleRate))
-  const buffer = new ArrayBuffer(44 + numSamples)
+  const dataBytes = numSamples * 2 // 16-bit PCM mono
+  const buffer = new ArrayBuffer(44 + dataBytes)
   const view = new DataView(buffer)
 
   const writeAscii = (offset: number, text: string) => {
@@ -165,56 +171,86 @@ export function createSilentWavBytes(durationSeconds = 1, sampleRate = 8000): Ui
   }
 
   writeAscii(0, 'RIFF')
-  view.setUint32(4, 36 + numSamples, true)
+  view.setUint32(4, 36 + dataBytes, true)
   writeAscii(8, 'WAVE')
   writeAscii(12, 'fmt ')
   view.setUint32(16, 16, true) // PCM header size
   view.setUint16(20, 1, true) // PCM format
   view.setUint16(22, 1, true) // 1 channel (mono)
   view.setUint32(24, sampleRate, true)
-  view.setUint32(28, sampleRate, true) // byte rate (8-bit mono)
-  view.setUint16(32, 1, true) // block align
-  view.setUint16(34, 8, true) // bits per sample
+  view.setUint32(28, sampleRate * 2, true) // byte rate (16-bit mono)
+  view.setUint16(32, 2, true) // block align (2 bytes/sample)
+  view.setUint16(34, 16, true) // bits per sample
   writeAscii(36, 'data')
-  view.setUint32(40, numSamples, true)
+  view.setUint32(40, dataBytes, true)
 
-  const bytes = new Uint8Array(buffer)
-  bytes.fill(0x80, 44) // 0x80 = zero amplitude em PCM 8-bit unsigned
-  return bytes
+  // Sinal sub-audível (~ -84 dBFS, 20 Hz) para impedir descarte por silence-detection do Chrome Android.
+  const angularStep = (2 * Math.PI * 20) / sampleRate
+  for (let i = 0; i < numSamples; i += 1) {
+    const sample = Math.round(Math.sin(i * angularStep) * 2)
+    view.setInt16(44 + i * 2, sample, true)
+  }
+
+  return new Uint8Array(buffer)
 }
+
+export type MediaSessionStatus = 'active' | 'needs-gesture' | 'unsupported'
 
 export type MediaSessionController = {
   updateTitle: (title: string) => void
+  activate: () => void
   dispose: () => void
 }
 
+const SILENT_LOOP_SECONDS = 10
+
 /**
  * Assume os comandos do fone Bluetooth enquanto o leitor de cards está aberto:
- * - Mantém um áudio WAV silencioso em loop para o SO entregar eventos de mídia à página;
- * - Intercepta play, pause, nexttrack e previoustrack (nada vaza para outros players);
- * - Libera todos os handlers e para o áudio silencioso no `dispose()`.
+ * - Mantém um áudio WAV sub-audível (10s em loop) anexado ao DOM para o Android/iOS
+ *   conceder foco de áudio à página e impedir que o botão do fone dispare apps de podcast/música;
+ * - Intercepta play, pause, stop, nexttrack, previoustrack, seekforward e seekbackward;
+ * - Libera todos os handlers e para o áudio no `dispose()`.
  */
 export function attachMediaSessionController({
   title,
   onCommand,
+  onStatusChange,
   windowMs = MEDIA_DOUBLE_TAP_WINDOW_MS,
 }: {
   title: string
   onCommand: (event: HandsFreeEvent) => void
+  onStatusChange?: (status: MediaSessionStatus) => void
   windowMs?: number
 }): MediaSessionController {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') {
-    return { updateTitle: () => undefined, dispose: () => undefined }
+    return {
+      updateTitle: () => undefined,
+      activate: () => undefined,
+      dispose: () => undefined,
+    }
   }
 
+  const hasMediaSession = 'mediaSession' in navigator
   let disposed = false
+  let lastStatus: MediaSessionStatus | null = null
+
+  const emitStatus = (status: MediaSessionStatus) => {
+    if (disposed || status === lastStatus) return
+    lastStatus = status
+    onStatusChange?.(status)
+  }
+
+  if (!hasMediaSession) {
+    emitStatus('unsupported')
+  }
+
   const aggregator = createMediaTapAggregator({
     windowMs,
     onNext: () => onCommand({ action: 'next', source: 'media' }),
     onPrev: () => onCommand({ action: 'prev', source: 'media' }),
   })
 
-  const wavBytes = createSilentWavBytes(1, 8000)
+  const wavBytes = createSilentWavBytes(SILENT_LOOP_SECONDS, 8000)
   const blob = new Blob([wavBytes.buffer as ArrayBuffer], { type: 'audio/wav' })
   const objectUrl = URL.createObjectURL(blob)
 
@@ -222,23 +258,64 @@ export function attachMediaSessionController({
   audio.loop = true
   audio.preload = 'auto'
   audio.muted = false
+  audio.volume = 1
   audio.setAttribute('playsinline', '')
+  audio.setAttribute('aria-hidden', 'true')
+  if (audio.style) {
+    audio.style.display = 'none'
+  }
+  if (typeof document !== 'undefined' && document.body?.appendChild) {
+    try {
+      document.body.appendChild(audio)
+    } catch {
+      // Ambientes de teste/DOM parciais
+    }
+  }
+
+  const syncMediaSessionState = () => {
+    if (!hasMediaSession || disposed) return
+    try {
+      navigator.mediaSession.playbackState = 'playing'
+    } catch {
+      // Ignora navegadores que restringem playbackState
+    }
+    try {
+      navigator.mediaSession.setPositionState?.({
+        duration: SILENT_LOOP_SECONDS,
+        playbackRate: 1,
+        position: 0,
+      })
+    } catch {
+      // Nem todos os navegadores suportam setPositionState
+    }
+  }
 
   const keepSilentAudioPlaying = () => {
     if (disposed) return
     if (audio.paused) {
-      void audio.play().catch(() => undefined)
-    }
-    if ('mediaSession' in navigator) {
-      try {
-        navigator.mediaSession.playbackState = 'playing'
-      } catch {
-        // Ignora navegadores que restringem playbackState
+      const playResult = audio.play()
+      if (playResult && typeof playResult.then === 'function') {
+        playResult
+          .then(() => {
+            if (disposed) return
+            syncMediaSessionState()
+            if (hasMediaSession) emitStatus('active')
+          })
+          .catch(() => {
+            if (disposed) return
+            if (hasMediaSession) emitStatus('needs-gesture')
+          })
+      } else {
+        syncMediaSessionState()
+        if (hasMediaSession) emitStatus('active')
       }
+    } else {
+      syncMediaSessionState()
+      if (hasMediaSession) emitStatus('active')
     }
   }
 
-  // Se o navegador pausar o áudio silencioso por fora enquanto o leitor está aberto, tenta retomar.
+  // Se o navegador pausar o áudio por fora enquanto o leitor está aberto, retoma imediatamente.
   const onAudioPause = () => {
     if (disposed) return
     keepSilentAudioPlaying()
@@ -250,11 +327,21 @@ export function attachMediaSessionController({
   const onUserGesture = () => {
     keepSilentAudioPlaying()
   }
+  const onVisibilityChange = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      keepSilentAudioPlaying()
+    }
+  }
   window.addEventListener('pointerdown', onUserGesture, { capture: true, passive: true })
+  window.addEventListener('touchstart', onUserGesture, { capture: true, passive: true })
+  window.addEventListener('click', onUserGesture, { capture: true, passive: true })
   window.addEventListener('keydown', onUserGesture, { capture: true, passive: true })
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+  }
 
   const setMetadata = (songTitle: string) => {
-    if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return
+    if (!hasMediaSession || typeof MediaMetadata === 'undefined') return
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: songTitle,
@@ -270,7 +357,7 @@ export function attachMediaSessionController({
     action: MediaSessionAction,
     handler: MediaSessionActionHandler | null,
   ) => {
-    if (!('mediaSession' in navigator)) return
+    if (!hasMediaSession) return
     try {
       navigator.mediaSession.setActionHandler(action, handler)
     } catch {
@@ -278,13 +365,9 @@ export function attachMediaSessionController({
     }
   }
 
-  if ('mediaSession' in navigator) {
+  if (hasMediaSession) {
     setMetadata(title)
-    try {
-      navigator.mediaSession.playbackState = 'playing'
-    } catch {
-      // noop
-    }
+    syncMediaSessionState()
 
     const handlePlayPause = () => {
       if (disposed) return
@@ -292,38 +375,56 @@ export function attachMediaSessionController({
       aggregator.tap()
     }
 
-    safeSetHandler('play', handlePlayPause)
-    safeSetHandler('pause', handlePlayPause)
-    safeSetHandler('nexttrack', () => {
+    const handleNext = () => {
       if (disposed) return
       keepSilentAudioPlaying()
       aggregator.triggerNext()
-    })
-    safeSetHandler('previoustrack', () => {
+    }
+
+    const handlePrev = () => {
       if (disposed) return
       keepSilentAudioPlaying()
       aggregator.triggerPrev()
-    })
+    }
+
+    safeSetHandler('play', handlePlayPause)
+    safeSetHandler('pause', handlePlayPause)
+    safeSetHandler('stop', handlePlayPause)
+    safeSetHandler('nexttrack', handleNext)
+    safeSetHandler('previoustrack', handlePrev)
+    safeSetHandler('seekforward', handleNext)
+    safeSetHandler('seekbackward', handlePrev)
   }
 
   return {
     updateTitle: (nextTitle: string) => {
       if (!disposed) setMetadata(nextTitle)
     },
+    activate: () => {
+      keepSilentAudioPlaying()
+    },
     dispose: () => {
       if (disposed) return
       disposed = true
       aggregator.clear()
       window.removeEventListener('pointerdown', onUserGesture, true)
+      window.removeEventListener('touchstart', onUserGesture, true)
+      window.removeEventListener('click', onUserGesture, true)
       window.removeEventListener('keydown', onUserGesture, true)
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
       audio.removeEventListener('pause', onAudioPause)
 
       safeSetHandler('play', null)
       safeSetHandler('pause', null)
+      safeSetHandler('stop', null)
       safeSetHandler('nexttrack', null)
       safeSetHandler('previoustrack', null)
+      safeSetHandler('seekforward', null)
+      safeSetHandler('seekbackward', null)
 
-      if ('mediaSession' in navigator) {
+      if (hasMediaSession) {
         try {
           navigator.mediaSession.playbackState = 'none'
           navigator.mediaSession.metadata = null
@@ -335,6 +436,9 @@ export function attachMediaSessionController({
       audio.pause()
       audio.removeAttribute('src')
       audio.load()
+      if (typeof audio.remove === 'function') {
+        audio.remove()
+      }
       URL.revokeObjectURL(objectUrl)
     },
   }
