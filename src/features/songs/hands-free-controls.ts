@@ -233,6 +233,7 @@ export function attachMediaSessionController({
   const hasMediaSession = 'mediaSession' in navigator
   let disposed = false
   let lastStatus: MediaSessionStatus | null = null
+  let announcedState: 'playing' | 'paused' = 'playing'
 
   const emitStatus = (status: MediaSessionStatus) => {
     if (disposed || status === lastStatus) return
@@ -272,10 +273,11 @@ export function attachMediaSessionController({
     }
   }
 
-  const syncMediaSessionState = () => {
+  const syncMediaSessionState = (state: 'playing' | 'paused' = announcedState) => {
+    announcedState = state
     if (!hasMediaSession || disposed) return
     try {
-      navigator.mediaSession.playbackState = 'playing'
+      navigator.mediaSession.playbackState = state
     } catch {
       // Ignora navegadores que restringem playbackState
     }
@@ -283,22 +285,23 @@ export function attachMediaSessionController({
       navigator.mediaSession.setPositionState?.({
         duration: SILENT_LOOP_SECONDS,
         playbackRate: 1,
-        position: 0,
+        position: Math.min(SILENT_LOOP_SECONDS, Math.max(0, audio.currentTime || 0)),
       })
     } catch {
       // Nem todos os navegadores suportam setPositionState
     }
   }
 
-  const keepSilentAudioPlaying = () => {
+  const keepSilentAudioPlaying = (state: 'playing' | 'paused' = announcedState) => {
     if (disposed) return
+    announcedState = state
     if (audio.paused) {
       const playResult = audio.play()
       if (playResult && typeof playResult.then === 'function') {
         playResult
           .then(() => {
             if (disposed) return
-            syncMediaSessionState()
+            syncMediaSessionState(announcedState)
             if (hasMediaSession) emitStatus('active')
           })
           .catch(() => {
@@ -306,11 +309,11 @@ export function attachMediaSessionController({
             if (hasMediaSession) emitStatus('needs-gesture')
           })
       } else {
-        syncMediaSessionState()
+        syncMediaSessionState(announcedState)
         if (hasMediaSession) emitStatus('active')
       }
     } else {
-      syncMediaSessionState()
+      syncMediaSessionState(announcedState)
       if (hasMediaSession) emitStatus('active')
     }
   }
@@ -318,18 +321,18 @@ export function attachMediaSessionController({
   // Se o navegador pausar o áudio por fora enquanto o leitor está aberto, retoma imediatamente.
   const onAudioPause = () => {
     if (disposed) return
-    keepSilentAudioPlaying()
+    keepSilentAudioPlaying(announcedState)
   }
   audio.addEventListener('pause', onAudioPause)
 
   // Tenta iniciar imediatamente e garante retomada no primeiro gesto se autoplay for bloqueado.
-  keepSilentAudioPlaying()
+  keepSilentAudioPlaying('playing')
   const onUserGesture = () => {
-    keepSilentAudioPlaying()
+    keepSilentAudioPlaying(announcedState)
   }
   const onVisibilityChange = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-      keepSilentAudioPlaying()
+      keepSilentAudioPlaying(announcedState)
     }
   }
   window.addEventListener('pointerdown', onUserGesture, { capture: true, passive: true })
@@ -367,29 +370,37 @@ export function attachMediaSessionController({
 
   if (hasMediaSession) {
     setMetadata(title)
-    syncMediaSessionState()
+    syncMediaSessionState('playing')
 
-    const handlePlayPause = () => {
+    // Espelha playbackState ('paused' <-> 'playing') enquanto mantém o <audio> tocando:
+    // assim o Android/AVRCP não descarta o próximo clique do fone Bluetooth (que alterna pause/play).
+    const handlePlay = () => {
       if (disposed) return
-      keepSilentAudioPlaying()
+      keepSilentAudioPlaying('playing')
+      aggregator.tap()
+    }
+
+    const handlePause = () => {
+      if (disposed) return
+      keepSilentAudioPlaying('paused')
       aggregator.tap()
     }
 
     const handleNext = () => {
       if (disposed) return
-      keepSilentAudioPlaying()
+      keepSilentAudioPlaying(announcedState)
       aggregator.triggerNext()
     }
 
     const handlePrev = () => {
       if (disposed) return
-      keepSilentAudioPlaying()
+      keepSilentAudioPlaying(announcedState)
       aggregator.triggerPrev()
     }
 
-    safeSetHandler('play', handlePlayPause)
-    safeSetHandler('pause', handlePlayPause)
-    safeSetHandler('stop', handlePlayPause)
+    safeSetHandler('play', handlePlay)
+    safeSetHandler('pause', handlePause)
+    safeSetHandler('stop', handlePause)
     safeSetHandler('nexttrack', handleNext)
     safeSetHandler('previoustrack', handlePrev)
     safeSetHandler('seekforward', handleNext)

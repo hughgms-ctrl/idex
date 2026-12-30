@@ -267,17 +267,28 @@ describe('attachMediaSessionController', () => {
       expect(handlers.get('seekforward')).toBeTypeOf('function')
       expect(handlers.get('seekbackward')).toBeTypeOf('function')
 
-      // 1 toque no botão do fone (pause) -> avança após 350ms, mantendo playbackState = 'playing'
+      // 1º card: 1 toque no botão do fone (pause) -> espelha playbackState = 'paused' (sem pausar o áudio) e avança após 350ms
       handlers.get('pause')?.({ action: 'pause' })
-      expect(mediaSessionMock.playbackState).toBe('playing')
+      expect(mediaSessionMock.playbackState).toBe('paused')
+      expect(pauseSpy).not.toHaveBeenCalled()
       vi.advanceTimersByTime(MEDIA_DOUBLE_TAP_WINDOW_MS)
       expect(received).toEqual([{ action: 'next', source: 'media' }])
+
+      // 2º card: 1 toque no botão do fone (play) -> espelha playbackState = 'playing' e avança com 1 clique só
+      handlers.get('play')?.({ action: 'play' })
+      expect(mediaSessionMock.playbackState).toBe('playing')
+      vi.advanceTimersByTime(MEDIA_DOUBLE_TAP_WINDOW_MS)
+      expect(received).toEqual([
+        { action: 'next', source: 'media' },
+        { action: 'next', source: 'media' },
+      ])
 
       // 2 toques rápidos (pause + play) -> volta imediatamente
       handlers.get('pause')?.({ action: 'pause' })
       vi.advanceTimersByTime(150)
       handlers.get('play')?.({ action: 'play' })
       expect(received).toEqual([
+        { action: 'next', source: 'media' },
         { action: 'next', source: 'media' },
         { action: 'prev', source: 'media' },
       ])
@@ -287,7 +298,7 @@ describe('attachMediaSessionController', () => {
       handlers.get('previoustrack')?.({ action: 'previoustrack' })
       handlers.get('seekforward')?.({ action: 'seekforward' })
       handlers.get('seekbackward')?.({ action: 'seekbackward' })
-      expect(received.slice(2)).toEqual([
+      expect(received.slice(3)).toEqual([
         { action: 'next', source: 'media' },
         { action: 'prev', source: 'media' },
         { action: 'next', source: 'media' },
