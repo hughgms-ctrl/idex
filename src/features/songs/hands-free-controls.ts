@@ -234,6 +234,7 @@ export function attachMediaSessionController({
   let disposed = false
   let lastStatus: MediaSessionStatus | null = null
   let announcedState: 'playing' | 'paused' = 'playing'
+  let intentionallyPaused = false
 
   const emitStatus = (status: MediaSessionStatus) => {
     if (disposed || status === lastStatus) return
@@ -284,7 +285,7 @@ export function attachMediaSessionController({
     try {
       navigator.mediaSession.setPositionState?.({
         duration: SILENT_LOOP_SECONDS,
-        playbackRate: 1,
+        playbackRate: state === 'playing' ? 1 : 0,
         position: Math.min(SILENT_LOOP_SECONDS, Math.max(0, audio.currentTime || 0)),
       })
     } catch {
@@ -292,16 +293,18 @@ export function attachMediaSessionController({
     }
   }
 
-  const keepSilentAudioPlaying = (state: 'playing' | 'paused' = announcedState) => {
+  const playSilentAudio = () => {
     if (disposed) return
-    announcedState = state
+    intentionallyPaused = false
+    announcedState = 'playing'
     if (audio.paused) {
+      syncMediaSessionState('playing')
       const playResult = audio.play()
       if (playResult && typeof playResult.then === 'function') {
         playResult
           .then(() => {
             if (disposed) return
-            syncMediaSessionState(announcedState)
+            syncMediaSessionState('playing')
             if (hasMediaSession) emitStatus('active')
           })
           .catch(() => {
@@ -309,30 +312,40 @@ export function attachMediaSessionController({
             if (hasMediaSession) emitStatus('needs-gesture')
           })
       } else {
-        syncMediaSessionState(announcedState)
         if (hasMediaSession) emitStatus('active')
       }
     } else {
-      syncMediaSessionState(announcedState)
+      syncMediaSessionState('playing')
       if (hasMediaSession) emitStatus('active')
     }
   }
 
-  // Se o navegador pausar o áudio por fora enquanto o leitor está aberto, retoma imediatamente.
-  const onAudioPause = () => {
+  const pauseSilentAudio = () => {
     if (disposed) return
-    keepSilentAudioPlaying(announcedState)
+    intentionallyPaused = true
+    announcedState = 'paused'
+    if (!audio.paused) {
+      audio.pause()
+    }
+    syncMediaSessionState('paused')
+    if (hasMediaSession) emitStatus('active')
   }
-  audio.addEventListener('pause', onAudioPause)
 
-  // Tenta iniciar imediatamente e garante retomada no primeiro gesto se autoplay for bloqueado.
-  keepSilentAudioPlaying('playing')
+  // Tenta iniciar imediatamente e garante ativação no primeiro gesto se autoplay for bloqueado.
+  playSilentAudio()
   const onUserGesture = () => {
-    keepSilentAudioPlaying(announcedState)
+    if (lastStatus === 'needs-gesture' || (!intentionallyPaused && audio.paused)) {
+      playSilentAudio()
+    }
   }
   const onVisibilityChange = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-      keepSilentAudioPlaying(announcedState)
+    if (
+      typeof document !== 'undefined' &&
+      document.visibilityState === 'visible' &&
+      !intentionallyPaused &&
+      audio.paused
+    ) {
+      playSilentAudio()
     }
   }
   window.addEventListener('pointerdown', onUserGesture, { capture: true, passive: true })
@@ -372,29 +385,29 @@ export function attachMediaSessionController({
     setMetadata(title)
     syncMediaSessionState('playing')
 
-    // Espelha playbackState ('paused' <-> 'playing') enquanto mantém o <audio> tocando:
-    // assim o Android/AVRCP não descarta o próximo clique do fone Bluetooth (que alterna pause/play).
+    // Alterna o estado real do <audio> silencioso entre pausado e tocando:
+    // no Chrome Android, se o <audio> nunca pausar, o SO descarta o comando `play` seguinte
+    // (exigindo 2 cliques a partir do Card 2). Pausar/retomar o <audio> silencioso mantém o
+    // IDEx como sessão ativa no Android e garante entrega de 1 clique em todos os cards.
     const handlePlay = () => {
       if (disposed) return
-      keepSilentAudioPlaying('playing')
+      playSilentAudio()
       aggregator.tap()
     }
 
     const handlePause = () => {
       if (disposed) return
-      keepSilentAudioPlaying('paused')
+      pauseSilentAudio()
       aggregator.tap()
     }
 
     const handleNext = () => {
       if (disposed) return
-      keepSilentAudioPlaying(announcedState)
       aggregator.triggerNext()
     }
 
     const handlePrev = () => {
       if (disposed) return
-      keepSilentAudioPlaying(announcedState)
       aggregator.triggerPrev()
     }
 
@@ -412,7 +425,7 @@ export function attachMediaSessionController({
       if (!disposed) setMetadata(nextTitle)
     },
     activate: () => {
-      keepSilentAudioPlaying()
+      playSilentAudio()
     },
     dispose: () => {
       if (disposed) return
@@ -425,7 +438,6 @@ export function attachMediaSessionController({
       if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
         document.removeEventListener('visibilitychange', onVisibilityChange)
       }
-      audio.removeEventListener('pause', onAudioPause)
 
       safeSetHandler('play', null)
       safeSetHandler('pause', null)

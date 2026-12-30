@@ -270,16 +270,17 @@ describe('attachMediaSessionController', () => {
       expect(handlers.get('seekforward')).toBeTypeOf('function')
       expect(handlers.get('seekbackward')).toBeTypeOf('function')
 
-      // 1º card: 1 toque no botão do fone (pause) -> espelha playbackState = 'paused' (sem pausar o áudio) e avança após 350ms
+      // 1º card: 1 toque no botão do fone (pause) -> pausa o <audio> silencioso e anuncia 'paused' para o Android aceitar o próximo `play`
       handlers.get('pause')?.({ action: 'pause' })
       expect(mediaSessionMock.playbackState).toBe('paused')
-      expect(pauseSpy).not.toHaveBeenCalled()
+      expect(pauseSpy).toHaveBeenCalledTimes(1)
       vi.advanceTimersByTime(MEDIA_DOUBLE_TAP_WINDOW_MS)
       expect(received).toEqual([{ action: 'next', source: 'media' }])
 
-      // 2º card: 1 toque no botão do fone (play) -> espelha playbackState = 'playing' e avança com 1 clique só
+      // 2º card: 1 toque no botão do fone (play) -> retoma o <audio> silencioso e avança com 1 clique só
       handlers.get('play')?.({ action: 'play' })
       expect(mediaSessionMock.playbackState).toBe('playing')
+      expect(playSpy).toHaveBeenCalledTimes(2)
       vi.advanceTimersByTime(MEDIA_DOUBLE_TAP_WINDOW_MS)
       expect(received).toEqual([
         { action: 'next', source: 'media' },
@@ -319,7 +320,7 @@ describe('attachMediaSessionController', () => {
       expect(handlers.get('seekbackward')).toBeNull()
       expect(mediaSessionMock.playbackState).toBe('none')
       expect(mediaSessionMock.metadata).toBeNull()
-      expect(pauseSpy).toHaveBeenCalledTimes(1)
+      expect(pauseSpy).toHaveBeenCalledTimes(3)
       expect(revokeSpy).toHaveBeenCalledWith('blob:silent-wav')
     } finally {
       Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow })
