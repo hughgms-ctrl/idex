@@ -19,9 +19,9 @@ import { cn } from '@/lib/utils'
 
 /**
  * Controle sem fio para o modo Padrão da cifra:
- * - Move a tela inteira (como virar um card) a cada comando:
- *   1 clique no fone / seta direita / espaço / PageDown -> desce 1 tela (no fim da página, vai para a próxima música);
- *   2 cliques rápidos no fone / seta esquerda / PageUp -> sobe 1 tela (no topo da página, volta para a música anterior);
+ * - Move a tela inteira instantaneamente (como virar um card) a cada comando:
+ *   1 clique no fone / nexttrack / seta direita / espaço / PageDown -> desce 1 tela (no fim da página, vai para a próxima música);
+ *   previoustrack / seta esquerda / PageUp -> sobe 1 tela (no topo da página, volta para a música anterior);
  * - Bloqueia play/pause do fone (não pausa a música/multitrack tocando no IDEx);
  * - Libera os handlers do fone automaticamente ao sair da música ou trocar de modo.
  */
@@ -71,7 +71,7 @@ export function StandardHandsFreePageTurner({
         }
         const stickyHeight = stickyBarRef.current?.getBoundingClientRect().height ?? 0
         const step = computePageTurnStep(window.innerHeight, stickyHeight)
-        window.scrollBy({ top: step, behavior: 'smooth' })
+        window.scrollBy({ top: step, behavior: 'instant' })
         return
       }
 
@@ -81,7 +81,7 @@ export function StandardHandsFreePageTurner({
       }
       const stickyHeight = stickyBarRef.current?.getBoundingClientRect().height ?? 0
       const step = computePageTurnStep(window.innerHeight, stickyHeight)
-      window.scrollBy({ top: -step, behavior: 'smooth' })
+      window.scrollBy({ top: -step, behavior: 'instant' })
     },
     [onNextSong, onPrevSong, stickyBarRef],
   )
@@ -91,7 +91,7 @@ export function StandardHandsFreePageTurner({
     handleCommandRef.current = handleCommand
   }, [handleCommand])
 
-  // 1. Media Session (fone Bluetooth: bloqueia play/pause; 1 clique desce 1 tela, 2 cliques sobe).
+  // 1. Media Session (fone Bluetooth: bloqueia play/pause; 1 clique desce 1 tela imediatamente).
   useEffect(() => {
     const controller = attachMediaSessionController({
       title: initialTitleRef.current,

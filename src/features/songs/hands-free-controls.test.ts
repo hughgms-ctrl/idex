@@ -86,28 +86,28 @@ describe('resolveHandsFreeKey (teclado e volume)', () => {
   })
 })
 
-describe('createMediaTapAggregator (regra do fone: 1 toque avança, 2 toques volta)', () => {
-  it('dispara avanço após ~350ms com 1 toque', () => {
-    vi.useFakeTimers()
+describe('createMediaTapAggregator (disparo imediato por padrão e janela opcional de duplo toque)', () => {
+  it('dispara avanço imediatamente (0ms) com 1 toque no padrão', () => {
+    expect(MEDIA_DOUBLE_TAP_WINDOW_MS).toBe(0)
     const onNext = vi.fn()
     const onPrev = vi.fn()
     const agg = createMediaTapAggregator({ onNext, onPrev })
 
     agg.tap()
-    vi.advanceTimersByTime(MEDIA_DOUBLE_TAP_WINDOW_MS - 1)
-    expect(onNext).not.toHaveBeenCalled()
+    expect(onNext).toHaveBeenCalledTimes(1)
     expect(onPrev).not.toHaveBeenCalled()
 
-    vi.advanceTimersByTime(1)
-    expect(onNext).toHaveBeenCalledTimes(1)
+    // Segundo toque rápido também avança imediatamente
+    agg.tap()
+    expect(onNext).toHaveBeenCalledTimes(2)
     expect(onPrev).not.toHaveBeenCalled()
   })
 
-  it('dispara voltar imediatamente com 2 toques dentro da janela de 350ms', () => {
+  it('agrupa 2 toques como voltar quando windowMs > 0 é configurado explicitamente', () => {
     vi.useFakeTimers()
     const onNext = vi.fn()
     const onPrev = vi.fn()
-    const agg = createMediaTapAggregator({ onNext, onPrev })
+    const agg = createMediaTapAggregator({ windowMs: 350, onNext, onPrev })
 
     agg.tap()
     vi.advanceTimersByTime(180)
@@ -124,7 +124,7 @@ describe('createMediaTapAggregator (regra do fone: 1 toque avança, 2 toques vol
     vi.useFakeTimers()
     const onNext = vi.fn()
     const onPrev = vi.fn()
-    const agg = createMediaTapAggregator({ onNext, onPrev })
+    const agg = createMediaTapAggregator({ windowMs: 350, onNext, onPrev })
 
     agg.tap()
     agg.triggerNext()
@@ -141,7 +141,7 @@ describe('createMediaTapAggregator (regra do fone: 1 toque avança, 2 toques vol
     vi.useFakeTimers()
     const onNext = vi.fn()
     const onPrev = vi.fn()
-    const agg = createMediaTapAggregator({ onNext, onPrev })
+    const agg = createMediaTapAggregator({ windowMs: 350, onNext, onPrev })
 
     agg.tap()
     agg.clear()
@@ -270,31 +270,29 @@ describe('attachMediaSessionController', () => {
       expect(handlers.get('seekforward')).toBeTypeOf('function')
       expect(handlers.get('seekbackward')).toBeTypeOf('function')
 
-      // 1º card: 1 toque no botão do fone (pause) -> pausa o <audio> silencioso e anuncia 'paused' para o Android aceitar o próximo `play`
+      // 1º card: 1 toque no botão do fone (pause) -> avança imediatamente (0ms) e pausa o <audio> silencioso para o Android aceitar o próximo `play`
       handlers.get('pause')?.({ action: 'pause' })
+      expect(received).toEqual([{ action: 'next', source: 'media' }])
       expect(mediaSessionMock.playbackState).toBe('paused')
       expect(pauseSpy).toHaveBeenCalledTimes(1)
-      vi.advanceTimersByTime(MEDIA_DOUBLE_TAP_WINDOW_MS)
-      expect(received).toEqual([{ action: 'next', source: 'media' }])
 
-      // 2º card: 1 toque no botão do fone (play) -> retoma o <audio> silencioso e avança com 1 clique só
+      // 2º card: 1 toque no botão do fone (play) -> avança imediatamente (0ms) e retoma o <audio> silencioso
       handlers.get('play')?.({ action: 'play' })
-      expect(mediaSessionMock.playbackState).toBe('playing')
-      expect(playSpy).toHaveBeenCalledTimes(2)
-      vi.advanceTimersByTime(MEDIA_DOUBLE_TAP_WINDOW_MS)
       expect(received).toEqual([
         { action: 'next', source: 'media' },
         { action: 'next', source: 'media' },
       ])
+      expect(mediaSessionMock.playbackState).toBe('playing')
+      expect(playSpy).toHaveBeenCalledTimes(2)
 
-      // 2 toques rápidos (pause + play) -> volta imediatamente
+      // 2 toques rápidos (pause + play) -> avança 2 cards imediatamente sem esperar janela
       handlers.get('pause')?.({ action: 'pause' })
-      vi.advanceTimersByTime(150)
       handlers.get('play')?.({ action: 'play' })
       expect(received).toEqual([
         { action: 'next', source: 'media' },
         { action: 'next', source: 'media' },
-        { action: 'prev', source: 'media' },
+        { action: 'next', source: 'media' },
+        { action: 'next', source: 'media' },
       ])
 
       // nexttrack / previoustrack / seekforward / seekbackward
@@ -302,7 +300,7 @@ describe('attachMediaSessionController', () => {
       handlers.get('previoustrack')?.({ action: 'previoustrack' })
       handlers.get('seekforward')?.({ action: 'seekforward' })
       handlers.get('seekbackward')?.({ action: 'seekbackward' })
-      expect(received.slice(3)).toEqual([
+      expect(received.slice(4)).toEqual([
         { action: 'next', source: 'media' },
         { action: 'prev', source: 'media' },
         { action: 'next', source: 'media' },

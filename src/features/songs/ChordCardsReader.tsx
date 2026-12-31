@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -168,6 +169,7 @@ export function ChordCardsReader({
   const finalIndex = totalCards
   const [trackedSongId, setTrackedSongId] = useState(songId)
   const [index, setIndex] = useState(0)
+  const [instantTransition, setInstantTransition] = useState(false)
   if (songId !== trackedSongId) {
     setTrackedSongId(songId)
     setIndex(0)
@@ -198,13 +200,13 @@ export function ChordCardsReader({
     }
   }, [])
 
-  // Mantém a posição da trilha sincronizada quando o índice muda (toque nas bordas ou teclado).
-  useEffect(() => {
+  // Mantém a posição da trilha sincronizada antes do paint (instantâneo no fone/pedal, suave no toque).
+  useLayoutEffect(() => {
     const track = trackRef.current
     if (!track) return
-    track.style.transition = SNAP_TRANSITION
+    track.style.transition = instantTransition ? 'none' : SNAP_TRANSITION
     track.style.transform = `translate3d(${-index * 100}%, 0, 0)`
-  }, [index])
+  }, [index, instantTransition])
 
   const goNext = useCallback(() => {
     if (index < finalIndex) {
@@ -258,6 +260,7 @@ export function ChordCardsReader({
 
   const handleHandsFreeCommand = useCallback(
     (cmd: HandsFreeEvent) => {
+      setInstantTransition(true)
       setPedalActive(true)
       setLastPedalSource(cmd.source)
       setPedalPulse(true)
@@ -312,7 +315,7 @@ export function ChordCardsReader({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [gamepadMenuOpen, handleHandsFreeCommand, onExit])
 
-  // 2. Media Session API + áudio sub-audível em loop (fone Bluetooth: play/pause bloqueado; 1 toque avança, 2 toques volta).
+  // 2. Media Session API + áudio sub-audível em loop (fone Bluetooth: play/pause bloqueado; 1 toque avança imediatamente).
   const { status: mediaStatus, activate: activateMediaSession } = useMediaSessionPageTurner({
     title: songTitle,
     onCommand: handleHandsFreeCommand,
@@ -373,6 +376,7 @@ export function ChordCardsReader({
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return
     if (e.target instanceof Element && e.target.closest('[data-no-swipe="true"],button,a')) return
+    setInstantTransition(false)
     gestureRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -739,7 +743,7 @@ export function ChordCardsReader({
         className="relative h-full w-full will-change-transform"
         style={{
           transform: `translate3d(${-index * 100}%, 0, 0)`,
-          transition: SNAP_TRANSITION,
+          transition: instantTransition ? 'none' : SNAP_TRANSITION,
         }}
       >
         {visibleSlots.map((slot) => {
@@ -969,7 +973,7 @@ function useWakeLock(active: boolean) {
 /**
  * Assume os comandos do fone Bluetooth enquanto o leitor está aberto:
  * - Play/pause fica bloqueado (áudio silencioso em loop);
- * - 1 toque avança, 2 toques (janela ~350ms) volta;
+ * - 1 toque avança imediatamente (sem espera de duplo clique);
  * - nexttrack avança, previoustrack volta;
  * - Ao sair do leitor, libera todos os handlers e o fone volta ao normal.
  */

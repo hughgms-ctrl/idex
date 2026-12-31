@@ -2,7 +2,7 @@
  * Controles sem fio para passar cards sem tocar na tela (uso ao vivo tocando instrumento):
  * - Teclado / pedal page-turner Bluetooth / botão selfie (setas, espaço, PageUp/PageDown);
  * - Teclas de volume (AudioVolumeUp / AudioVolumeDown, quando entregues pelo navegador);
- * - Media Session API para fone Bluetooth (bloqueia play/pause; 1 toque = avança, 2 toques = volta em ~350ms; nexttrack/previoustrack);
+ * - Media Session API para fone Bluetooth (bloqueia play/pause; 1 toque avança imediatamente; nexttrack/previoustrack);
  * - Gamepad Bluetooth (botões padrão + remapeamento livre salvo em localStorage);
  * - Comando de voz pt-BR via Web Speech API ("próximo" / "voltar"), iniciando desligado.
  */
@@ -16,8 +16,11 @@ export type HandsFreeEvent = {
   source: HandsFreeSource
 }
 
-/** Janela (ms) para diferenciar 1 toque (avança) de 2 toques (volta) no botão do fone Bluetooth. */
-export const MEDIA_DOUBLE_TAP_WINDOW_MS = 350
+/**
+ * Janela (ms) opcional para agrupar 2 toques no botão play/pause do fone.
+ * Padrão 0 (disparo imediato em 1 toque, sem atraso artificial somado à latência Bluetooth).
+ */
+export const MEDIA_DOUBLE_TAP_WINDOW_MS = 0
 
 /** Botões padrão do layout Standard Gamepad quando o usuário ainda não personalizou. */
 export const DEFAULT_GAMEPAD_NEXT_BUTTONS = [0, 5, 7, 15] as const
@@ -99,10 +102,10 @@ export type MediaTapAggregator = {
 }
 
 /**
- * Agrupa toques do botão principal do fone (play/pause) numa janela curta (~350ms):
- * - 1 toque -> avança um card ao final da janela;
- * - 2 toques dentro da janela -> volta um card imediatamente.
- * Comandos explícitos de faixa (nexttrack / previoustrack) disparam na hora.
+ * Trata toques do botão principal do fone (play/pause):
+ * - Com `windowMs <= 0` (padrão): dispara `onNext()` imediatamente (0ms de atraso);
+ * - Com `windowMs > 0`: agrupa 1 toque (avança ao fim da janela) vs 2 toques (volta na hora).
+ * Comandos explícitos de faixa (nexttrack / previoustrack) sempre disparam na hora.
  */
 export function createMediaTapAggregator({
   windowMs = MEDIA_DOUBLE_TAP_WINDOW_MS,
@@ -123,6 +126,10 @@ export function createMediaTapAggregator({
   }
 
   const tap = () => {
+    if (windowMs <= 0) {
+      onNext()
+      return
+    }
     if (pendingTimer !== null) {
       clearTimeout(pendingTimer)
       pendingTimer = null
@@ -391,14 +398,14 @@ export function attachMediaSessionController({
     // IDEx como sessão ativa no Android e garante entrega de 1 clique em todos os cards.
     const handlePlay = () => {
       if (disposed) return
-      playSilentAudio()
       aggregator.tap()
+      playSilentAudio()
     }
 
     const handlePause = () => {
       if (disposed) return
-      pauseSilentAudio()
       aggregator.tap()
+      pauseSilentAudio()
     }
 
     const handleNext = () => {
