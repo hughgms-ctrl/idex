@@ -28,6 +28,7 @@ import { CARD_BG, ChordCardCanvas } from '@/features/songs/ChordCardCanvas'
 import { type ChordCardsDeck } from '@/features/songs/chord-cards'
 import {
   attachMediaSessionController,
+  createSingleButtonKeyController,
   detectGamepadEdgePresses,
   getSpeechRecognitionConstructor,
   handsFreeSourceLabel,
@@ -35,7 +36,6 @@ import {
   parseVoiceCommand,
   resetGamepadMapping,
   resolveGamepadButtonAction,
-  resolveHandsFreeKey,
   saveGamepadMapping,
   type GamepadMapping,
   type HandsFreeAction,
@@ -208,27 +208,39 @@ export function ChordCardsReader({
     track.style.transform = `translate3d(${-index * 100}%, 0, 0)`
   }, [index, instantTransition])
 
+  const indexRef = useRef(index)
+  useLayoutEffect(() => {
+    indexRef.current = index
+  }, [index])
+
   const goNext = useCallback(() => {
-    if (index < finalIndex) {
-      setIndex((i) => Math.min(finalIndex, i + 1))
+    const current = indexRef.current
+    if (current < finalIndex) {
+      const next = Math.min(finalIndex, current + 1)
+      indexRef.current = next
+      setIndex(next)
     } else if (nextSong?.hasCards) {
       onOpenNextCards()
     } else if (nextSong) {
       onOpenNextStandard()
     }
-  }, [index, finalIndex, nextSong, onOpenNextCards, onOpenNextStandard])
+  }, [finalIndex, nextSong, onOpenNextCards, onOpenNextStandard])
 
   const goPrev = useCallback(
     (steps = 1) => {
-      if (index >= steps) {
-        setIndex((i) => Math.max(0, i - steps))
+      const current = indexRef.current
+      if (current >= steps) {
+        const next = Math.max(0, current - steps)
+        indexRef.current = next
+        setIndex(next)
       } else if (onOpenPrevSong) {
         onOpenPrevSong()
-      } else if (index > 0) {
+      } else if (current > 0) {
+        indexRef.current = 0
         setIndex(0)
       }
     },
-    [index, onOpenPrevSong],
+    [onOpenPrevSong],
   )
 
   // Estado do modo pedal / controle sem fio (ativa ao receber o primeiro comando sem toque).
@@ -286,39 +298,69 @@ export function ChordCardsReader({
     [goNext, goPrev],
   )
 
-  // 1. Teclado, pedal Bluetooth, botão selfie e teclas de volume (quando entregues pelo navegador).
+  const handleHandsFreeCommandRef = useRef(handleHandsFreeCommand)
+  const gamepadMenuOpenRef = useRef(gamepadMenuOpen)
+  const onExitRef = useRef(onExit)
   useEffect(() => {
+    handleHandsFreeCommandRef.current = handleHandsFreeCommand
+    gamepadMenuOpenRef.current = gamepadMenuOpen
+    onExitRef.current = onExit
+  }, [gamepadMenuOpen, handleHandsFreeCommand, onExit])
+
+  // 1. Teclado, pedal Bluetooth, botão disparador de foto e teclas de volume (1 clique avança; 2 cliques ou segurar voltam).
+  useEffect(() => {
+    const keyController = createSingleButtonKeyController({
+      onCommand: (cmd) => handleHandsFreeCommandRef.current(cmd),
+    })
+
+    const toKeyLike = (e: KeyboardEvent) => ({
+      key: e.key,
+      code: e.code,
+      repeat: e.repeat,
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey,
+      altKey: e.altKey,
+      target:
+        e.target instanceof HTMLElement
+          ? { tagName: e.target.tagName, isContentEditable: e.target.isContentEditable }
+          : null,
+    })
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
       if (e.key === 'Escape') {
         e.preventDefault()
-        if (gamepadMenuOpen) {
+        if (gamepadMenuOpenRef.current) {
           setGamepadMenuOpen(false)
           setLearningTarget(null)
         } else {
-          onExit()
+          onExitRef.current()
         }
         return
       }
-      const cmd = resolveHandsFreeKey({
-        key: e.key,
-        code: e.code,
-        repeat: e.repeat,
-        ctrlKey: e.ctrlKey,
-        metaKey: e.metaKey,
-        altKey: e.altKey,
-        target:
-          e.target instanceof HTMLElement
-            ? { tagName: e.target.tagName, isContentEditable: e.target.isContentEditable }
-            : null,
-      })
-      if (!cmd) return
-      e.preventDefault()
-      handleHandsFreeCommand(cmd)
+      if (keyController.handleKeyDown(toKeyLike(e))) {
+        e.preventDefault()
+      }
     }
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keyController.handleKeyUp(toKeyLike(e))
+    }
+
+    const onBlur = () => {
+      keyController.clear()
+    }
+
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [gamepadMenuOpen, handleHandsFreeCommand, onExit])
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      keyController.clear()
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [])
 
   // 2. Media Session API + áudio sub-audível em loop (fone Bluetooth: play/pause bloqueado; 1 toque avança imediatamente).
   const { status: mediaStatus, activate: activateMediaSession } = useMediaSessionPageTurner({

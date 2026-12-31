@@ -5,6 +5,7 @@ import {
   computePageTurnStep,
   createMediaTapAggregator,
   createSilentWavBytes,
+  createSingleButtonKeyController,
   detectGamepadEdgePresses,
   isAtPageBottom,
   isAtPageTop,
@@ -12,6 +13,7 @@ import {
   parseVoiceCommand,
   resolveGamepadButtonAction,
   resolveHandsFreeKey,
+  SINGLE_BUTTON_LONG_PRESS_MS,
   type HandsFreeEvent,
 } from '@/features/songs/hands-free-controls'
 
@@ -20,7 +22,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('resolveHandsFreeKey (teclado e volume)', () => {
+describe('resolveHandsFreeKey (teclado, disparador e volume)', () => {
   it('avança com ArrowRight, Space e PageDown', () => {
     expect(resolveHandsFreeKey({ key: 'ArrowRight' })).toEqual({
       action: 'next',
@@ -47,7 +49,7 @@ describe('resolveHandsFreeKey (teclado e volume)', () => {
     })
   })
 
-  it('captura teclas de volume quando entregues pelo navegador', () => {
+  it('captura teclas de volume e disparador de foto quando entregues pelo navegador', () => {
     expect(resolveHandsFreeKey({ key: 'AudioVolumeUp' })).toEqual({
       action: 'next',
       source: 'volume',
@@ -63,6 +65,18 @@ describe('resolveHandsFreeKey (teclado e volume)', () => {
     expect(resolveHandsFreeKey({ key: 'VolumeDown' })).toEqual({
       action: 'prev',
       source: 'volume',
+    })
+    expect(resolveHandsFreeKey({ key: 'Enter', code: 'Enter' })).toEqual({
+      action: 'next',
+      source: 'shutter',
+    })
+    expect(resolveHandsFreeKey({ key: 'Enter', code: 'NumpadEnter' })).toEqual({
+      action: 'next',
+      source: 'shutter',
+    })
+    expect(resolveHandsFreeKey({ key: 'Camera' })).toEqual({
+      action: 'next',
+      source: 'shutter',
     })
   })
 
@@ -86,10 +100,111 @@ describe('resolveHandsFreeKey (teclado e volume)', () => {
   })
 })
 
+describe('createSingleButtonKeyController (botão disparador / volume: 1 clique avança, 2 cliques ou segurar voltam)', () => {
+  it('avança imediatamente (0ms) no 1º clique e volta (steps: 2) com 2 cliques rápidos', () => {
+    vi.useFakeTimers()
+    const received: HandsFreeEvent[] = []
+    const ctrl = createSingleButtonKeyController({
+      onCommand: (cmd) => received.push(cmd),
+      now: () => Date.now(),
+    })
+
+    expect(ctrl.handleKeyDown({ key: 'Enter', code: 'Enter' })).toBe(true)
+    ctrl.handleKeyUp({ key: 'Enter', code: 'Enter' })
+    expect(received).toEqual([{ action: 'next', source: 'shutter' }])
+
+    vi.advanceTimersByTime(220)
+    expect(ctrl.handleKeyDown({ key: 'Enter', code: 'Enter' })).toBe(true)
+    ctrl.handleKeyUp({ key: 'Enter', code: 'Enter' })
+    expect(received).toEqual([
+      { action: 'next', source: 'shutter' },
+      { action: 'prev', source: 'shutter', steps: 2 },
+    ])
+
+    // Após o duplo clique, um novo clique avança normalmente
+    vi.advanceTimersByTime(100)
+    expect(ctrl.handleKeyDown({ key: 'Enter', code: 'Enter' })).toBe(true)
+    ctrl.handleKeyUp({ key: 'Enter', code: 'Enter' })
+    expect(received).toEqual([
+      { action: 'next', source: 'shutter' },
+      { action: 'prev', source: 'shutter', steps: 2 },
+      { action: 'next', source: 'shutter' },
+    ])
+  })
+
+  it('desfaz e volta (steps: 2) ao segurar o botão, apenas 1x e ignorando auto-repeat', () => {
+    vi.useFakeTimers()
+    const received: HandsFreeEvent[] = []
+    const ctrl = createSingleButtonKeyController({
+      onCommand: (cmd) => received.push(cmd),
+      now: () => Date.now(),
+    })
+
+    expect(ctrl.handleKeyDown({ key: 'AudioVolumeUp' })).toBe(true)
+    expect(received).toEqual([{ action: 'next', source: 'volume' }])
+
+    // Auto-repeat durante a segurada é capturado sem duplicar ação
+    vi.advanceTimersByTime(250)
+    expect(ctrl.handleKeyDown({ key: 'AudioVolumeUp', repeat: true })).toBe(true)
+    expect(received).toHaveLength(1)
+
+    // Ao atingir SINGLE_BUTTON_LONG_PRESS_MS sem soltar, volta 1 página (steps: 2)
+    vi.advanceTimersByTime(SINGLE_BUTTON_LONG_PRESS_MS - 250)
+    expect(received).toEqual([
+      { action: 'next', source: 'volume' },
+      { action: 'prev', source: 'volume', steps: 2 },
+    ])
+
+    // Continuar segurando não dispara novamente
+    vi.advanceTimersByTime(1000)
+    expect(ctrl.handleKeyDown({ key: 'AudioVolumeUp', repeat: true })).toBe(true)
+    expect(received).toHaveLength(2)
+
+    ctrl.handleKeyUp({ key: 'AudioVolumeUp' })
+  })
+
+  it('deduplica disparador híbrido (AudioVolumeUp + Enter juntos) como 1 único clique', () => {
+    vi.useFakeTimers()
+    const received: HandsFreeEvent[] = []
+    const ctrl = createSingleButtonKeyController({
+      onCommand: (cmd) => received.push(cmd),
+      now: () => Date.now(),
+    })
+
+    expect(ctrl.handleKeyDown({ key: 'AudioVolumeUp' })).toBe(true)
+    vi.advanceTimersByTime(25)
+    expect(ctrl.handleKeyDown({ key: 'Enter', code: 'Enter' })).toBe(true)
+    ctrl.handleKeyUp({ key: 'AudioVolumeUp' })
+    ctrl.handleKeyUp({ key: 'Enter', code: 'Enter' })
+
+    expect(received).toEqual([{ action: 'next', source: 'volume' }])
+  })
+
+  it('mantém teclas direcionais explícitas imediatas (setas e AudioVolumeDown)', () => {
+    vi.useFakeTimers()
+    const received: HandsFreeEvent[] = []
+    const ctrl = createSingleButtonKeyController({
+      onCommand: (cmd) => received.push(cmd),
+      now: () => Date.now(),
+    })
+
+    expect(ctrl.handleKeyDown({ key: 'ArrowRight' })).toBe(true)
+    expect(ctrl.handleKeyDown({ key: 'ArrowLeft' })).toBe(true)
+    expect(ctrl.handleKeyDown({ key: 'AudioVolumeDown' })).toBe(true)
+    expect(ctrl.handleKeyDown({ key: 'a' })).toBe(false)
+
+    expect(received).toEqual([
+      { action: 'next', source: 'keyboard' },
+      { action: 'prev', source: 'keyboard' },
+      { action: 'prev', source: 'volume' },
+    ])
+  })
+})
+
 describe('createMediaTapAggregator (avanço imediato 0ms + 2 toques rápidos voltam)', () => {
   it('avança imediatamente (0ms) no 1º toque e também avança se o próximo toque vier após a janela', () => {
     vi.useFakeTimers()
-    expect(MEDIA_DOUBLE_TAP_WINDOW_MS).toBe(550)
+    expect(MEDIA_DOUBLE_TAP_WINDOW_MS).toBe(750)
     const onNext = vi.fn()
     const onPrev = vi.fn()
     const agg = createMediaTapAggregator({ onNext, onPrev })
@@ -300,7 +415,7 @@ describe('attachMediaSessionController', () => {
         { action: 'prev', source: 'media', steps: 2 },
       ])
 
-      // stop (toque longo em alguns fones) / nexttrack / previoustrack / seekforward / seekbackward
+      // stop (toque longo) / nexttrack (2 toques em fones TWS) / previoustrack voltam; seekforward avança; seekbackward volta
       handlers.get('stop')?.({ action: 'stop' })
       handlers.get('nexttrack')?.({ action: 'nexttrack' })
       handlers.get('previoustrack')?.({ action: 'previoustrack' })
@@ -308,7 +423,7 @@ describe('attachMediaSessionController', () => {
       handlers.get('seekbackward')?.({ action: 'seekbackward' })
       expect(received.slice(4)).toEqual([
         { action: 'prev', source: 'media' },
-        { action: 'next', source: 'media' },
+        { action: 'prev', source: 'media' },
         { action: 'prev', source: 'media' },
         { action: 'next', source: 'media' },
         { action: 'prev', source: 'media' },

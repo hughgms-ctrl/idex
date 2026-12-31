@@ -4,13 +4,13 @@ import { Headphones } from 'lucide-react'
 import {
   attachMediaSessionController,
   computePageTurnStep,
+  createSingleButtonKeyController,
   detectGamepadEdgePresses,
   handsFreeSourceLabel,
   isAtPageBottom,
   isAtPageTop,
   loadGamepadMapping,
   resolveGamepadButtonAction,
-  resolveHandsFreeKey,
   type HandsFreeEvent,
   type HandsFreeSource,
   type MediaSessionStatus,
@@ -127,28 +127,49 @@ export function StandardHandsFreePageTurner({
     controllerRef.current?.updateTitle(songTitle)
   }, [songTitle])
 
-  // 2. Teclado / pedal Bluetooth / volume.
+  // 2. Teclado / pedal Bluetooth / disparador de foto / volume (1 clique avança; 2 cliques ou segurar voltam).
   useEffect(() => {
+    const keyController = createSingleButtonKeyController({
+      onCommand: (cmd) => handleCommandRef.current(cmd),
+    })
+
+    const toKeyLike = (e: KeyboardEvent) => ({
+      key: e.key,
+      code: e.code,
+      repeat: e.repeat,
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey,
+      altKey: e.altKey,
+      target:
+        e.target instanceof HTMLElement
+          ? { tagName: e.target.tagName, isContentEditable: e.target.isContentEditable }
+          : null,
+    })
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
-      const cmd = resolveHandsFreeKey({
-        key: e.key,
-        code: e.code,
-        repeat: e.repeat,
-        ctrlKey: e.ctrlKey,
-        metaKey: e.metaKey,
-        altKey: e.altKey,
-        target:
-          e.target instanceof HTMLElement
-            ? { tagName: e.target.tagName, isContentEditable: e.target.isContentEditable }
-            : null,
-      })
-      if (!cmd) return
-      e.preventDefault()
-      handleCommandRef.current(cmd)
+      if (keyController.handleKeyDown(toKeyLike(e))) {
+        e.preventDefault()
+      }
     }
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keyController.handleKeyUp(toKeyLike(e))
+    }
+
+    const onBlur = () => {
+      keyController.clear()
+    }
+
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      keyController.clear()
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    }
   }, [])
 
   // 3. Controle Bluetooth (Gamepad API, sem overhead quando nenhum controle está conectado).

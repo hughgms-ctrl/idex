@@ -1,29 +1,40 @@
 /**
  * Controles sem fio para passar cards sem tocar na tela (uso ao vivo tocando instrumento):
- * - Teclado / pedal page-turner Bluetooth / botão selfie (setas, espaço, PageUp/PageDown);
- * - Teclas de volume (AudioVolumeUp / AudioVolumeDown, quando entregues pelo navegador);
- * - Media Session API para fone Bluetooth (bloqueia play/pause; 1 toque avança imediatamente em 0ms, 2 toques rápidos em até 550ms voltam; stop/previoustrack voltam);
+ * - Teclado / pedal page-turner Bluetooth (setas, espaço, PageUp/PageDown);
+ * - Botão disparador de foto Bluetooth / teclas de volume (Enter, Camera, AudioVolumeUp/Down):
+ *   1 clique avança imediatamente (0ms), 2 cliques rápidos ou segurar voltam a página;
+ * - Media Session API para fone Bluetooth (bloqueia play/pause; 1 toque avança imediatamente em 0ms,
+ *   2 toques rápidos em até 750ms ou nexttrack/previoustrack/stop voltam);
  * - Gamepad Bluetooth (botões padrão + remapeamento livre salvo em localStorage);
  * - Comando de voz pt-BR via Web Speech API ("próximo" / "voltar"), iniciando desligado.
  */
 
 export type HandsFreeAction = 'next' | 'prev'
 
-export type HandsFreeSource = 'keyboard' | 'volume' | 'media' | 'gamepad' | 'voice'
+export type HandsFreeSource = 'keyboard' | 'volume' | 'shutter' | 'media' | 'gamepad' | 'voice'
 
 export type HandsFreeEvent = {
   action: HandsFreeAction
   source: HandsFreeSource
-  /** Quantidade de passos (padrão 1; 2 ao desfazer o avanço otimista num duplo toque rápido). */
+  /** Quantidade de passos (padrão 1; 2 ao desfazer o avanço otimista num duplo toque rápido ou segurada). */
   steps?: number
 }
 
 /**
- * Janela (ms) para reconhecer 2 toques rápidos no botão play/pause do fone como "voltar".
+ * Janela (ms) para reconhecer 2 toques rápidos no botão único (fone ou disparador) como "voltar".
  * O 1º toque sempre avança imediatamente (0ms de atraso); se o 2º toque chegar dentro desta janela,
  * o avanço otimista é desfeito e a tela volta 1 passo.
  */
-export const MEDIA_DOUBLE_TAP_WINDOW_MS = 550
+export const MEDIA_DOUBLE_TAP_WINDOW_MS = 750
+
+/** Tempo (ms) segurando o botão único (disparador/volume) para desfazer o avanço e voltar 1 página. */
+export const SINGLE_BUTTON_LONG_PRESS_MS = 450
+
+/**
+ * Janela (ms) para deduplicar disparadores Bluetooth (ex.: AB Shutter 3 no modo Android)
+ * que enviam AudioVolumeUp + Enter em sequência para um único clique físico.
+ */
+export const SHUTTER_PAIR_DEDUP_MS = 80
 
 /** Botões padrão do layout Standard Gamepad quando o usuário ainda não personalizou. */
 export const DEFAULT_GAMEPAD_NEXT_BUTTONS = [0, 5, 7, 15] as const
@@ -49,6 +60,40 @@ export type KeyEventLike = {
   } | null
 }
 
+function isEditableTarget(target: KeyEventLike['target']): boolean {
+  if (!target) return false
+  const tag = target.tagName?.toUpperCase()
+  return (
+    tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable)
+  )
+}
+
+function isVolumeUpKey(key: string, code: string): boolean {
+  return (
+    key === 'AudioVolumeUp' || key === 'VolumeUp' || code === 'AudioVolumeUp' || code === 'VolumeUp'
+  )
+}
+
+function isVolumeDownKey(key: string, code: string): boolean {
+  return (
+    key === 'AudioVolumeDown' ||
+    key === 'VolumeDown' ||
+    code === 'AudioVolumeDown' ||
+    code === 'VolumeDown'
+  )
+}
+
+function isShutterKey(key: string, code: string): boolean {
+  return (
+    key === 'Enter' ||
+    code === 'Enter' ||
+    code === 'NumpadEnter' ||
+    key === 'Camera' ||
+    key === 'CameraFocus' ||
+    code === 'Camera'
+  )
+}
+
 /**
  * Resolve uma tecla pressionada em ação de navegação do leitor de cards.
  * Ignora auto-repeat (pedal segurado), modificadores e campos de texto editáveis.
@@ -56,34 +101,21 @@ export type KeyEventLike = {
 export function resolveHandsFreeKey(event: KeyEventLike): HandsFreeEvent | null {
   if (event.repeat) return null
   if (event.ctrlKey || event.metaKey || event.altKey) return null
-
-  const target = event.target
-  if (target) {
-    const tag = target.tagName?.toUpperCase()
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
-      return null
-    }
-  }
+  if (isEditableTarget(event.target)) return null
 
   const key = event.key
   const code = event.code ?? ''
 
-  if (
-    key === 'AudioVolumeUp' ||
-    key === 'VolumeUp' ||
-    code === 'AudioVolumeUp' ||
-    code === 'VolumeUp'
-  ) {
+  if (isVolumeUpKey(key, code)) {
     return { action: 'next', source: 'volume' }
   }
 
-  if (
-    key === 'AudioVolumeDown' ||
-    key === 'VolumeDown' ||
-    code === 'AudioVolumeDown' ||
-    code === 'VolumeDown'
-  ) {
+  if (isVolumeDownKey(key, code)) {
     return { action: 'prev', source: 'volume' }
+  }
+
+  if (isShutterKey(key, code)) {
+    return { action: 'next', source: 'shutter' }
   }
 
   if (key === 'ArrowRight' || key === 'PageDown' || key === ' ' || code === 'Space') {
@@ -95,6 +127,158 @@ export function resolveHandsFreeKey(event: KeyEventLike): HandsFreeEvent | null 
   }
 
   return null
+}
+
+/** Indica se a tecla pertence ao fluxo de botão único (1 clique avança, 2 cliques ou segurar voltam). */
+export function isSingleButtonHandsFreeKey(event: KeyEventLike): boolean {
+  if (event.ctrlKey || event.metaKey || event.altKey) return false
+  if (isEditableTarget(event.target)) return false
+  const key = event.key
+  const code = event.code ?? ''
+  return isVolumeUpKey(key, code) || isShutterKey(key, code)
+}
+
+export type SingleButtonKeyController = {
+  /** Processa keydown. Retorna `true` se o evento foi capturado (chamar `preventDefault()`). */
+  handleKeyDown: (event: KeyEventLike) => boolean
+  /** Processa keyup para cancelar o timer de long-press quando o botão é solto antes do limiar. */
+  handleKeyUp: (event: KeyEventLike) => void
+  /** Limpa timers pendentes (ao perder foco da janela ou desmontar). */
+  clear: () => void
+}
+
+/**
+ * Controlador de teclado/disparador para o leitor de cards e modo Padrão:
+ * - Botões únicos (Enter, Camera, AudioVolumeUp):
+ *   - 1 clique -> avança imediatamente (0ms);
+ *   - 2 cliques rápidos (<= `doubleTapWindowMs`) -> desfaz o avanço otimista e volta 1 (`steps: 2`);
+ *   - Segurar o botão (>= `longPressMs`) -> desfaz o avanço otimista e volta 1 (`steps: 2`), 1x por segurada;
+ *   - Deduplica disparadores que enviam `AudioVolumeUp` + `Enter` juntos no mesmo clique físico.
+ * - Teclas direcionais explícitas (setas, PageUp/PageDown, Space, AudioVolumeDown):
+ *   disparam diretamente em 0ms sem interferência de duplo clique/segurar.
+ */
+export function createSingleButtonKeyController({
+  onCommand,
+  doubleTapWindowMs = MEDIA_DOUBLE_TAP_WINDOW_MS,
+  longPressMs = SINGLE_BUTTON_LONG_PRESS_MS,
+  pairDedupMs = SHUTTER_PAIR_DEDUP_MS,
+  now = () => Date.now(),
+}: {
+  onCommand: (event: HandsFreeEvent) => void
+  doubleTapWindowMs?: number
+  longPressMs?: number
+  pairDedupMs?: number
+  now?: () => number
+}): SingleButtonKeyController {
+  let rollbackTimer: ReturnType<typeof setTimeout> | null = null
+  let holdTimer: ReturnType<typeof setTimeout> | null = null
+  let heldGroup: 'volume' | 'shutter' | null = null
+  let holdTriggered = false
+  let lastTrigger: { group: 'volume' | 'shutter'; time: number } | null = null
+
+  const clearRollback = () => {
+    if (rollbackTimer !== null) {
+      clearTimeout(rollbackTimer)
+      rollbackTimer = null
+    }
+  }
+
+  const clearHold = () => {
+    if (holdTimer !== null) {
+      clearTimeout(holdTimer)
+      holdTimer = null
+    }
+    heldGroup = null
+    holdTriggered = false
+  }
+
+  const clear = () => {
+    clearRollback()
+    clearHold()
+    lastTrigger = null
+  }
+
+  const getGroup = (event: KeyEventLike): 'volume' | 'shutter' | null => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return null
+    if (isEditableTarget(event.target)) return null
+    const key = event.key
+    const code = event.code ?? ''
+    if (isVolumeUpKey(key, code)) return 'volume'
+    if (isShutterKey(key, code)) return 'shutter'
+    return null
+  }
+
+  const handleKeyDown = (event: KeyEventLike): boolean => {
+    const group = getGroup(event)
+    if (group !== null) {
+      // Auto-repeat enquanto o botão está segurado: captura para evitar ações repetidas do navegador.
+      if (event.repeat) {
+        return true
+      }
+
+      const timestamp = now()
+      // Deduplica disparadores híbridos (ex.: AB Shutter 3 envia AudioVolumeUp + Enter juntos).
+      if (
+        lastTrigger &&
+        lastTrigger.group !== group &&
+        timestamp - lastTrigger.time <= pairDedupMs
+      ) {
+        return true
+      }
+      lastTrigger = { group, time: timestamp }
+
+      // 2º clique rápido dentro da janela -> desfaz avanço otimista e volta 1 página.
+      if (rollbackTimer !== null) {
+        clearRollback()
+        clearHold()
+        onCommand({ action: 'prev', source: group, steps: 2 })
+        return true
+      }
+
+      // 1º clique -> avança imediatamente (0ms) e arma janela de duplo clique + detecção de segurar.
+      onCommand({ action: 'next', source: group })
+
+      if (doubleTapWindowMs > 0) {
+        rollbackTimer = setTimeout(() => {
+          rollbackTimer = null
+        }, doubleTapWindowMs)
+      }
+
+      clearHold()
+      if (longPressMs > 0) {
+        heldGroup = group
+        holdTriggered = false
+        holdTimer = setTimeout(() => {
+          holdTimer = null
+          if (heldGroup === null || holdTriggered) return
+          holdTriggered = true
+          const source = heldGroup
+          clearRollback()
+          onCommand({ action: 'prev', source, steps: 2 })
+        }, longPressMs)
+      }
+
+      return true
+    }
+
+    // Teclas direcionais explícitas (setas, PageUp/PageDown, Space, AudioVolumeDown)
+    const cmd = resolveHandsFreeKey(event)
+    if (!cmd) return false
+    clearRollback()
+    clearHold()
+    onCommand(cmd)
+    return true
+  }
+
+  const handleKeyUp = (event: KeyEventLike) => {
+    const group = getGroup(event)
+    if (group === null) return
+    if (heldGroup === group) {
+      clearHold()
+    }
+  }
+
+  return { handleKeyDown, handleKeyUp, clear }
 }
 
 export type MediaTapAggregator = {
@@ -261,7 +445,11 @@ export function attachMediaSessionController({
     windowMs,
     onNext: () => onCommand({ action: 'next', source: 'media' }),
     onPrev: (steps = 1) =>
-      onCommand(steps > 1 ? { action: 'prev', source: 'media', steps } : { action: 'prev', source: 'media' }),
+      onCommand(
+        steps > 1
+          ? { action: 'prev', source: 'media', steps }
+          : { action: 'prev', source: 'media' },
+      ),
   })
 
   const wavBytes = createSilentWavBytes(SILENT_LOOP_SECONDS, 8000)
@@ -432,7 +620,10 @@ export function attachMediaSessionController({
     safeSetHandler('play', handlePlay)
     safeSetHandler('pause', handlePause)
     safeSetHandler('stop', handleStop)
-    safeSetHandler('nexttrack', handleNext)
+    // Na maioria dos fones Bluetooth TWS, 1 toque envia play/pause (já avança) e 2 toques rápidos
+    // são convertidos pelo firmware do fone em `nexttrack`. Mapear `nexttrack` para voltar garante
+    // que 2 cliques no fone sempre voltem a página.
+    safeSetHandler('nexttrack', handlePrev)
     safeSetHandler('previoustrack', handlePrev)
     safeSetHandler('seekforward', handleNext)
     safeSetHandler('seekbackward', handlePrev)
@@ -613,6 +804,8 @@ export function handsFreeSourceLabel(source: HandsFreeSource): string {
   switch (source) {
     case 'media':
       return 'Fone'
+    case 'shutter':
+      return 'Disparador'
     case 'gamepad':
       return 'Controle'
     case 'voice':
