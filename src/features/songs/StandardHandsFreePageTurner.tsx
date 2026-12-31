@@ -43,6 +43,7 @@ export function StandardHandsFreePageTurner({
   const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const controllerRef = useRef<ReturnType<typeof attachMediaSessionController> | null>(null)
   const initialTitleRef = useRef(songTitle)
+  const lastBeforeNextRef = useRef<{ scrollY: number; atTop: boolean } | null>(null)
 
   useEffect(() => {
     return () => {
@@ -61,27 +62,44 @@ export function StandardHandsFreePageTurner({
         setPulse(false)
       }, 280)
 
+      const stickyHeight = stickyBarRef.current?.getBoundingClientRect().height ?? 0
+      const step = computePageTurnStep(window.innerHeight, stickyHeight)
+
       if (cmd.action === 'next') {
         if (
           onNextSong &&
           isAtPageBottom(window.scrollY, window.innerHeight, document.documentElement.scrollHeight)
         ) {
+          lastBeforeNextRef.current = null
           onNextSong()
           return
         }
-        const stickyHeight = stickyBarRef.current?.getBoundingClientRect().height ?? 0
-        const step = computePageTurnStep(window.innerHeight, stickyHeight)
+        lastBeforeNextRef.current = {
+          scrollY: window.scrollY,
+          atTop: isAtPageTop(window.scrollY),
+        }
         window.scrollBy({ top: step, behavior: 'instant' })
         return
       }
 
+      const steps = cmd.steps ?? 1
+      if (steps > 1 && lastBeforeNextRef.current) {
+        const prevAnchor = lastBeforeNextRef.current
+        lastBeforeNextRef.current = null
+        if (prevAnchor.atTop && onPrevSong) {
+          onPrevSong()
+          return
+        }
+        window.scrollTo({ top: Math.max(0, prevAnchor.scrollY - step), behavior: 'instant' })
+        return
+      }
+
+      lastBeforeNextRef.current = null
       if (onPrevSong && isAtPageTop(window.scrollY)) {
         onPrevSong()
         return
       }
-      const stickyHeight = stickyBarRef.current?.getBoundingClientRect().height ?? 0
-      const step = computePageTurnStep(window.innerHeight, stickyHeight)
-      window.scrollBy({ top: -step, behavior: 'instant' })
+      window.scrollBy({ top: -step * steps, behavior: 'instant' })
     },
     [onNextSong, onPrevSong, stickyBarRef],
   )
@@ -91,7 +109,7 @@ export function StandardHandsFreePageTurner({
     handleCommandRef.current = handleCommand
   }, [handleCommand])
 
-  // 1. Media Session (fone Bluetooth: bloqueia play/pause; 1 clique desce 1 tela imediatamente).
+  // 1. Media Session (fone Bluetooth: bloqueia play/pause; 1 clique desce imediatamente, 2 cliques rápidos sobem).
   useEffect(() => {
     const controller = attachMediaSessionController({
       title: initialTitleRef.current,

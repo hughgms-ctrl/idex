@@ -86,9 +86,10 @@ describe('resolveHandsFreeKey (teclado e volume)', () => {
   })
 })
 
-describe('createMediaTapAggregator (disparo imediato por padrão e janela opcional de duplo toque)', () => {
-  it('dispara avanço imediatamente (0ms) com 1 toque no padrão', () => {
-    expect(MEDIA_DOUBLE_TAP_WINDOW_MS).toBe(0)
+describe('createMediaTapAggregator (avanço imediato 0ms + 2 toques rápidos voltam)', () => {
+  it('avança imediatamente (0ms) no 1º toque e também avança se o próximo toque vier após a janela', () => {
+    vi.useFakeTimers()
+    expect(MEDIA_DOUBLE_TAP_WINDOW_MS).toBe(550)
     const onNext = vi.fn()
     const onPrev = vi.fn()
     const agg = createMediaTapAggregator({ onNext, onPrev })
@@ -97,56 +98,57 @@ describe('createMediaTapAggregator (disparo imediato por padrão e janela opcion
     expect(onNext).toHaveBeenCalledTimes(1)
     expect(onPrev).not.toHaveBeenCalled()
 
-    // Segundo toque rápido também avança imediatamente
+    vi.advanceTimersByTime(MEDIA_DOUBLE_TAP_WINDOW_MS)
     agg.tap()
     expect(onNext).toHaveBeenCalledTimes(2)
     expect(onPrev).not.toHaveBeenCalled()
   })
 
-  it('agrupa 2 toques como voltar quando windowMs > 0 é configurado explicitamente', () => {
+  it('desfaz o avanço otimista e volta (steps = 2) com 2 toques rápidos dentro da janela', () => {
     vi.useFakeTimers()
     const onNext = vi.fn()
     const onPrev = vi.fn()
-    const agg = createMediaTapAggregator({ windowMs: 350, onNext, onPrev })
+    const agg = createMediaTapAggregator({ onNext, onPrev })
 
     agg.tap()
-    vi.advanceTimersByTime(180)
-    agg.tap()
+    expect(onNext).toHaveBeenCalledTimes(1)
 
+    vi.advanceTimersByTime(200)
+    agg.tap()
     expect(onPrev).toHaveBeenCalledTimes(1)
-    expect(onNext).not.toHaveBeenCalled()
+    expect(onPrev).toHaveBeenCalledWith(2)
+    expect(onNext).toHaveBeenCalledTimes(1)
 
-    vi.advanceTimersByTime(500)
-    expect(onNext).not.toHaveBeenCalled()
+    // Após o duplo toque, o próximo toque volta a avançar normalmente
+    agg.tap()
+    expect(onNext).toHaveBeenCalledTimes(2)
   })
 
-  it('dispara nexttrack e previoustrack imediatamente e cancela tap pendente', () => {
+  it('dispara nexttrack e previoustrack imediatamente e limpa a janela de rollback', () => {
     vi.useFakeTimers()
     const onNext = vi.fn()
     const onPrev = vi.fn()
-    const agg = createMediaTapAggregator({ windowMs: 350, onNext, onPrev })
+    const agg = createMediaTapAggregator({ onNext, onPrev })
 
     agg.tap()
     agg.triggerNext()
-    expect(onNext).toHaveBeenCalledTimes(1)
-
-    vi.advanceTimersByTime(500)
-    expect(onNext).toHaveBeenCalledTimes(1)
+    expect(onNext).toHaveBeenCalledTimes(2)
 
     agg.triggerPrev()
     expect(onPrev).toHaveBeenCalledTimes(1)
+    expect(onPrev).toHaveBeenCalledWith(1)
   })
 
-  it('cancela tap pendente ao chamar clear()', () => {
+  it('limpa janela de rollback ao chamar clear()', () => {
     vi.useFakeTimers()
     const onNext = vi.fn()
     const onPrev = vi.fn()
-    const agg = createMediaTapAggregator({ windowMs: 350, onNext, onPrev })
+    const agg = createMediaTapAggregator({ onNext, onPrev })
 
     agg.tap()
     agg.clear()
-    vi.advanceTimersByTime(500)
-    expect(onNext).not.toHaveBeenCalled()
+    agg.tap()
+    expect(onNext).toHaveBeenCalledTimes(2)
     expect(onPrev).not.toHaveBeenCalled()
   })
 })
@@ -276,7 +278,8 @@ describe('attachMediaSessionController', () => {
       expect(mediaSessionMock.playbackState).toBe('paused')
       expect(pauseSpy).toHaveBeenCalledTimes(1)
 
-      // 2º card: 1 toque no botão do fone (play) -> avança imediatamente (0ms) e retoma o <audio> silencioso
+      // 2º card após a janela: 1 toque no botão do fone (play) -> avança imediatamente (0ms) e retoma o <audio> silencioso
+      vi.advanceTimersByTime(MEDIA_DOUBLE_TAP_WINDOW_MS)
       handlers.get('play')?.({ action: 'play' })
       expect(received).toEqual([
         { action: 'next', source: 'media' },
@@ -285,22 +288,26 @@ describe('attachMediaSessionController', () => {
       expect(mediaSessionMock.playbackState).toBe('playing')
       expect(playSpy).toHaveBeenCalledTimes(2)
 
-      // 2 toques rápidos (pause + play) -> avança 2 cards imediatamente sem esperar janela
+      // 2 toques rápidos (pause + play dentro da janela) -> 1º avança em 0ms, 2º desfaz e volta (steps: 2)
+      vi.advanceTimersByTime(MEDIA_DOUBLE_TAP_WINDOW_MS)
       handlers.get('pause')?.({ action: 'pause' })
+      vi.advanceTimersByTime(180)
       handlers.get('play')?.({ action: 'play' })
       expect(received).toEqual([
         { action: 'next', source: 'media' },
         { action: 'next', source: 'media' },
         { action: 'next', source: 'media' },
-        { action: 'next', source: 'media' },
+        { action: 'prev', source: 'media', steps: 2 },
       ])
 
-      // nexttrack / previoustrack / seekforward / seekbackward
+      // stop (toque longo em alguns fones) / nexttrack / previoustrack / seekforward / seekbackward
+      handlers.get('stop')?.({ action: 'stop' })
       handlers.get('nexttrack')?.({ action: 'nexttrack' })
       handlers.get('previoustrack')?.({ action: 'previoustrack' })
       handlers.get('seekforward')?.({ action: 'seekforward' })
       handlers.get('seekbackward')?.({ action: 'seekbackward' })
       expect(received.slice(4)).toEqual([
+        { action: 'prev', source: 'media' },
         { action: 'next', source: 'media' },
         { action: 'prev', source: 'media' },
         { action: 'next', source: 'media' },
@@ -318,7 +325,7 @@ describe('attachMediaSessionController', () => {
       expect(handlers.get('seekbackward')).toBeNull()
       expect(mediaSessionMock.playbackState).toBe('none')
       expect(mediaSessionMock.metadata).toBeNull()
-      expect(pauseSpy).toHaveBeenCalledTimes(3)
+      expect(pauseSpy).toHaveBeenCalledTimes(4)
       expect(revokeSpy).toHaveBeenCalledWith('blob:silent-wav')
     } finally {
       Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow })

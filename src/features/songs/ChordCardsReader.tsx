@@ -218,13 +218,18 @@ export function ChordCardsReader({
     }
   }, [index, finalIndex, nextSong, onOpenNextCards, onOpenNextStandard])
 
-  const goPrev = useCallback(() => {
-    if (index > 0) {
-      setIndex((i) => Math.max(0, i - 1))
-    } else if (onOpenPrevSong) {
-      onOpenPrevSong()
-    }
-  }, [index, onOpenPrevSong])
+  const goPrev = useCallback(
+    (steps = 1) => {
+      if (index >= steps) {
+        setIndex((i) => Math.max(0, i - steps))
+      } else if (onOpenPrevSong) {
+        onOpenPrevSong()
+      } else if (index > 0) {
+        setIndex(0)
+      }
+    },
+    [index, onOpenPrevSong],
+  )
 
   // Estado do modo pedal / controle sem fio (ativa ao receber o primeiro comando sem toque).
   const [pedalActive, setPedalActive] = useState(false)
@@ -275,7 +280,7 @@ export function ChordCardsReader({
       if (cmd.action === 'next') {
         goNext()
       } else {
-        goPrev()
+        goPrev(cmd.steps ?? 1)
       }
     },
     [goNext, goPrev],

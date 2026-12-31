@@ -2,7 +2,7 @@
  * Controles sem fio para passar cards sem tocar na tela (uso ao vivo tocando instrumento):
  * - Teclado / pedal page-turner Bluetooth / botão selfie (setas, espaço, PageUp/PageDown);
  * - Teclas de volume (AudioVolumeUp / AudioVolumeDown, quando entregues pelo navegador);
- * - Media Session API para fone Bluetooth (bloqueia play/pause; 1 toque avança imediatamente; nexttrack/previoustrack);
+ * - Media Session API para fone Bluetooth (bloqueia play/pause; 1 toque avança imediatamente em 0ms, 2 toques rápidos em até 550ms voltam; stop/previoustrack voltam);
  * - Gamepad Bluetooth (botões padrão + remapeamento livre salvo em localStorage);
  * - Comando de voz pt-BR via Web Speech API ("próximo" / "voltar"), iniciando desligado.
  */
@@ -14,13 +14,16 @@ export type HandsFreeSource = 'keyboard' | 'volume' | 'media' | 'gamepad' | 'voi
 export type HandsFreeEvent = {
   action: HandsFreeAction
   source: HandsFreeSource
+  /** Quantidade de passos (padrão 1; 2 ao desfazer o avanço otimista num duplo toque rápido). */
+  steps?: number
 }
 
 /**
- * Janela (ms) opcional para agrupar 2 toques no botão play/pause do fone.
- * Padrão 0 (disparo imediato em 1 toque, sem atraso artificial somado à latência Bluetooth).
+ * Janela (ms) para reconhecer 2 toques rápidos no botão play/pause do fone como "voltar".
+ * O 1º toque sempre avança imediatamente (0ms de atraso); se o 2º toque chegar dentro desta janela,
+ * o avanço otimista é desfeito e a tela volta 1 passo.
  */
-export const MEDIA_DOUBLE_TAP_WINDOW_MS = 0
+export const MEDIA_DOUBLE_TAP_WINDOW_MS = 550
 
 /** Botões padrão do layout Standard Gamepad quando o usuário ainda não personalizou. */
 export const DEFAULT_GAMEPAD_NEXT_BUTTONS = [0, 5, 7, 15] as const
@@ -102,10 +105,11 @@ export type MediaTapAggregator = {
 }
 
 /**
- * Trata toques do botão principal do fone (play/pause):
- * - Com `windowMs <= 0` (padrão): dispara `onNext()` imediatamente (0ms de atraso);
- * - Com `windowMs > 0`: agrupa 1 toque (avança ao fim da janela) vs 2 toques (volta na hora).
- * Comandos explícitos de faixa (nexttrack / previoustrack) sempre disparam na hora.
+ * Trata toques do botão principal do fone (play/pause) com latência 0ms no avanço:
+ * - 1º toque -> dispara `onNext()` imediatamente (0ms);
+ * - 2º toque dentro de `windowMs` (> 0) -> desfaz o avanço otimista e volta 1 (`onPrev(2)`);
+ * - Com `windowMs <= 0`: todo toque dispara `onNext()` imediatamente sem rollback.
+ * Comandos explícitos de faixa (`nexttrack` / `previoustrack` / `stop`) sempre disparam na hora.
  */
 export function createMediaTapAggregator({
   windowMs = MEDIA_DOUBLE_TAP_WINDOW_MS,
@@ -114,14 +118,14 @@ export function createMediaTapAggregator({
 }: {
   windowMs?: number
   onNext: () => void
-  onPrev: () => void
+  onPrev: (steps?: number) => void
 }): MediaTapAggregator {
-  let pendingTimer: ReturnType<typeof setTimeout> | null = null
+  let rollbackTimer: ReturnType<typeof setTimeout> | null = null
 
   const clear = () => {
-    if (pendingTimer !== null) {
-      clearTimeout(pendingTimer)
-      pendingTimer = null
+    if (rollbackTimer !== null) {
+      clearTimeout(rollbackTimer)
+      rollbackTimer = null
     }
   }
 
@@ -130,15 +134,15 @@ export function createMediaTapAggregator({
       onNext()
       return
     }
-    if (pendingTimer !== null) {
-      clearTimeout(pendingTimer)
-      pendingTimer = null
-      onPrev()
+    if (rollbackTimer !== null) {
+      clearTimeout(rollbackTimer)
+      rollbackTimer = null
+      onPrev(2)
       return
     }
-    pendingTimer = setTimeout(() => {
-      pendingTimer = null
-      onNext()
+    onNext()
+    rollbackTimer = setTimeout(() => {
+      rollbackTimer = null
     }, windowMs)
   }
 
@@ -149,7 +153,7 @@ export function createMediaTapAggregator({
 
   const triggerPrev = () => {
     clear()
-    onPrev()
+    onPrev(1)
   }
 
   return { tap, triggerNext, triggerPrev, clear }
@@ -256,7 +260,8 @@ export function attachMediaSessionController({
   const aggregator = createMediaTapAggregator({
     windowMs,
     onNext: () => onCommand({ action: 'next', source: 'media' }),
-    onPrev: () => onCommand({ action: 'prev', source: 'media' }),
+    onPrev: (steps = 1) =>
+      onCommand(steps > 1 ? { action: 'prev', source: 'media', steps } : { action: 'prev', source: 'media' }),
   })
 
   const wavBytes = createSilentWavBytes(SILENT_LOOP_SECONDS, 8000)
@@ -408,6 +413,12 @@ export function attachMediaSessionController({
       pauseSilentAudio()
     }
 
+    const handleStop = () => {
+      if (disposed) return
+      aggregator.triggerPrev()
+      pauseSilentAudio()
+    }
+
     const handleNext = () => {
       if (disposed) return
       aggregator.triggerNext()
@@ -420,7 +431,7 @@ export function attachMediaSessionController({
 
     safeSetHandler('play', handlePlay)
     safeSetHandler('pause', handlePause)
-    safeSetHandler('stop', handlePause)
+    safeSetHandler('stop', handleStop)
     safeSetHandler('nexttrack', handleNext)
     safeSetHandler('previoustrack', handlePrev)
     safeSetHandler('seekforward', handleNext)
